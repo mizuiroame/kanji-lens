@@ -1,6 +1,6 @@
 # KanjiLens
 
-Read Japanese in games on **PC (Windows/Linux)** and **Steam Deck**. Grab the screen, and KanjiLens:
+Read Japanese in games on **PC (Windows/Linux)** and **Steam Deck**. Point KanjiLens at the game's dialogue box once and it reads every new line by itself, showing it with furigana in a floating overlay. It also:
 
 - **OCRs** the text (horizontal or vertical, light-on-dark game boxes included)
 - adds **furigana only where you need it**: kanji you already know, and words you've marked as known, stay clean
@@ -51,6 +51,25 @@ kanjilens
 
 ## Using it with games
 
+### Live mode (continuous)
+
+1. Press **Live** (or **Ctrl+Alt+L** from inside the game).
+2. The first time, the screen freezes: drag a box around the game's **dialogue box** (just inside its frame).
+3. A translucent panel appears above the box. Every time the text changes and finishes typing out, it's OCR'd and shown with furigana and JLPT colours. Nothing to press.
+
+How it decides when to read: the watched area is checked ~3 times a second. KanjiLens waits until the text has **stopped changing** (so typewriter effects don't cause half-read lines), ignores small blinking "next" arrows, skips empty or faded boxes, and never re-reads the same line.
+
+The panel never steals keyboard focus from the game. Click a word to get a dictionary card, right-click to mark it known. Drag the panel by its header, resize it from the corner, and use ⌖ to pick a new area, Ⅱ to pause, and ⧉ to open the full reader with the sentence breakdown.
+
+| Platform | Live mode |
+|---|---|
+| **Windows** | ✅ The overlay is excluded from screen capture, so you can even place it over the text. |
+| **Linux X11 / Steam Deck Desktop Mode** | ✅ The overlay keeps itself clear of the watched area. Run the game windowed or borderless. |
+| **Linux Wayland** | ❌ The compositor blocks continuous capture. Use the screenshot workflow. |
+| **Steam Deck Game Mode** | ❌ gamescope doesn't let other apps capture or draw over the game. Use Desktop Mode for live reading, or the screenshot workflow below. |
+
+### One-off captures
+
 | Where | How to capture |
 |---|---|
 | **Windows / Linux X11** | **Ctrl+Alt+J** (global hotkey) or the **Capture** button. The screen freezes and you drag a box around the text. |
@@ -67,6 +86,7 @@ kanjilens
 | Mark word known / unknown | right-click → *I know …* | **K** |
 | Mark a single kanji known | right-click → *I know kanji 食* | — |
 | Toggle furigana / JLPT colours | toolbar | **F** / **J** |
+| Live mode on/off | **Live** button | **Ctrl+L** (window) / **Ctrl+Alt+L** (global) |
 | Text size | A− / A+ | Ctrl− / Ctrl= |
 | Fix OCR mistakes | edit the text box, **Ctrl+Enter** | |
 
@@ -85,12 +105,15 @@ kanjilens known add 食べる 日 本
 kanjilens read "今日はいい天気ですね"     # furigana + levels + definitions in the terminal
 kanjilens ocr screenshot.png              # OCR an image file
 kanjilens capture                         # trigger capture in the running app
+kanjilens live                            # toggle live mode (bind to a Steam Input / KDE shortcut)
 ```
 
 ## How it works
 
 ```
-screenshot ─► region ─► ocr_prep (invert dark boxes, strip frame lines, split lines/columns)
+live region ─► change detector (settled? new? has text?) ─┐
+screenshot ─► region ──────────────────────────────────────┴► ocr_prep (invert dark boxes, strip frames,
+                                                               split lines/columns, upscale small text)
           ─► manga-ocr ─► fugashi + UniDic (tokens, readings, lemmas)
           ─► word grouping (食べ+られ+なかっ+た → 食べられなかった, grammar notes)
           ─► furigana alignment (only over kanji: 食[た]べる)  ─► known-word/kanji filter
@@ -99,14 +122,15 @@ screenshot ─► region ─► ocr_prep (invert dark boxes, strip frame lines, 
 
 Data lives in `%APPDATA%\kanjilens` (Windows) or `~/.local/share/kanjilens` (Linux): `dictionary.sqlite`, `user.sqlite` (your known words) and `settings.json`. Set `KANJILENS_HOME` to relocate it.
 
-Settings not in the UI (`settings.json`): `hotkey` (pynput syntax, default `<ctrl>+<alt>+j`) and `screenshot_dirs` (extra folders to watch; Steam's folders are auto-detected).
+Settings not in the UI (`settings.json`): `hotkey` / `live_hotkey` (pynput syntax, defaults `<ctrl>+<alt>+j` / `<ctrl>+<alt>+l`), `live_interval_ms` (default 350), `overlay_font_size`, and `screenshot_dirs` (extra folders to watch; Steam's folders are auto-detected).
 
 ## Limitations
 
 - **JLPT levels are approximate.** There have been no official vocabulary lists since 2010, so these are the community lists (Jonathan Waller / tanos.co.uk).
 - Offline translation is machine translation of modest quality. Use the word-by-word breakdown to really understand a sentence.
 - Global hotkeys don't work on Wayland (by design). Use the `kanjilens capture` command with a system shortcut.
-- In Steam Deck Game Mode, third-party windows can't capture or overlay the game, so use the screenshot workflow.
+- In Steam Deck Game Mode, third-party windows can't capture or overlay the game. Live mode works in Desktop Mode; in Game Mode use the screenshot workflow.
+- Live mode needs the text box to stay in the same place. Games that move dialogue around (speech bubbles) work better with one-off captures.
 
 ## Development
 

@@ -83,3 +83,10 @@ def test_engine_falls_back_to_whole_image_when_no_lines_found():
     assert engine.read(Image.new("RGB", (50, 50), "white")) == "行1"
     assert engine._model.sizes == [(50, 50)]
     assert np.asarray(Image.new("L", (1, 1))).shape == (1, 1)
+
+
+def test_small_text_is_upscaled_large_text_is_not():
+    small = split_lines(blocks((600, 40), [(10, 12, 500, 26)], bg=255, fg=0))[0]  # 15px line
+    assert small.height - 2 * 8 >= 32
+    large = split_lines(blocks((600, 80), [(10, 20, 500, 60)], bg=255, fg=0))[0]  # 41px line
+    assert large.height - 2 * 8 == 41

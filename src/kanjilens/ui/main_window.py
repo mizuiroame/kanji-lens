@@ -37,6 +37,7 @@ from ..text.chars import is_japanese, kanji_in
 from . import detail_html
 from .image_canvas import ImageCanvas, crop
 from .known_dialog import KnownDialog
+from .live_session import LiveSession
 from .region_overlay import RegionOverlay
 from .ruby_view import RubyView
 from .workers import Background
@@ -58,6 +59,8 @@ class AppContext:
 
 class MainWindow(QMainWindow):
     hotkeyPressed = Signal()  # emitted from the hotkey thread; queued onto the UI thread
+    liveHotkeyPressed = Signal()
+    analysisChanged = Signal()
 
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
@@ -67,11 +70,14 @@ class MainWindow(QMainWindow):
         self._overlay: RegionOverlay | None = None
         self._watcher: ScreenshotWatcher | None = None
         self._ocr_generation = 0
+        self._region_callback = None
         self.setWindowTitle("KanjiLens")
         self.resize(1180, 720)
         self._build_ui()
         self._apply_settings()
         self.hotkeyPressed.connect(self.start_capture, Qt.ConnectionType.QueuedConnection)
+        self.live = LiveSession(self)
+        self.liveHotkeyPressed.connect(self.live.toggle, Qt.ConnectionType.QueuedConnection)
         self._watch_timer = QTimer(self, interval=WATCH_INTERVAL_MS, timeout=self._poll_screenshots)
         self._set_watching(ctx.settings.watch_screenshots)
         if not ctx.reader.has_dictionary:
@@ -85,8 +91,10 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         bar = QToolBar("Main", movable=False)
         self.addToolBar(bar)
-        capture = self._action(bar, "Capture", self.start_capture, "Ctrl+Shift+C", "Grab the screen and select text (hides this window first)")
-        bar.widgetForAction(capture).setObjectName("primary")
+        live = self._action(bar, "Live", lambda: self.live.toggle(), "Ctrl+L",
+                            "Watch a text area continuously and show furigana in a floating overlay (Ctrl+Alt+L anywhere)")
+        bar.widgetForAction(live).setObjectName("primary")
+        self._action(bar, "Capture", self.start_capture, "Ctrl+Shift+C", "Grab the screen once and select text (hides this window first)")
         self._action(bar, "Open image", self.open_image, "Ctrl+O")
         self._action(bar, "Paste", self.paste, "Ctrl+V", "Paste an image or Japanese text")
         bar.addSeparator()
@@ -105,7 +113,7 @@ class MainWindow(QMainWindow):
         self.canvas.regionSelected.connect(self._on_canvas_region)
         self.ruby = RubyView()
         self.ruby.wordActivated.connect(self.show_word)
-        self.ruby.wordContextRequested.connect(self._word_menu)
+        self.ruby.wordContextRequested.connect(self.word_menu)
         self.ruby.toggleKnownRequested.connect(self.toggle_known)
         scroll = QScrollArea(widgetResizable=True)
         scroll.setWidget(self.ruby)
@@ -172,7 +180,7 @@ class MainWindow(QMainWindow):
         if s.always_on_top:
             self._set_on_top(True)
 
-    def _update_settings(self, **changes) -> None:
+    def update_settings(self, **changes) -> None:
         self.ctx.settings = self.ctx.settings.with_changes(**changes)
         try:
             config.save(self.ctx.settings)
@@ -184,6 +192,14 @@ class MainWindow(QMainWindow):
 
     # --- getting text in -------------------------------------------------
     def start_capture(self) -> None:
+        self.select_screen_region(None)
+
+    def select_screen_region(self, callback) -> None:
+        """Freeze the screen and let the user drag a box.
+
+        ``callback(image, region, screen)`` receives it; None means "OCR it once".
+        """
+        self._region_callback = callback
         self.hide()
         QTimer.singleShot(HIDE_BEFORE_CAPTURE_MS, self._grab_and_select)
 
@@ -206,7 +222,11 @@ class MainWindow(QMainWindow):
 
     def _show_overlay(self, image: Image.Image, target) -> None:
         self._overlay = RegionOverlay(image, target)
-        self._overlay.regionSelected.connect(self._on_overlay_region)
+        callback = self._region_callback
+        if callback is None:
+            self._overlay.regionSelected.connect(self._on_overlay_region)
+        else:
+            self._overlay.regionSelected.connect(lambda img, region: callback(img, region, target))
         self._overlay.destroyed.connect(self._restore_after_capture)
         self._overlay.show_and_focus()
 
@@ -264,22 +284,36 @@ class MainWindow(QMainWindow):
         image = self.canvas.image()
         if image is None:
             return
-        self._update_settings(fixed_region=region)  # remembered for 'Fixed region' mode
+        self.update_settings(fixed_region=region)  # remembered for 'Fixed region' mode
         self.run_ocr(crop(image, region))
 
-    def run_ocr(self, image: Image.Image) -> None:
+    def run_ocr(self, image: Image.Image, on_text=None, on_error=None) -> None:
+        """OCR in the background. Default handlers show the text in this window."""
         self._ocr_generation += 1
         generation = self._ocr_generation
-        self.status("Reading text… (the first OCR loads the model, ~10 s)")
-        self._bg.run(
-            lambda: self.ctx.ocr.read(image),
-            lambda text: self._on_ocr_text(text, generation),
-            lambda msg: self.status(f"OCR failed: {msg}"),
-        )
 
-    def _on_ocr_text(self, text: str, generation: int | None = None) -> None:
-        if generation is not None and generation != self._ocr_generation:
-            return  # a newer capture superseded this one; don't overwrite it with stale text
+        def done(text: str) -> None:
+            if generation != self._ocr_generation:
+                # Superseded by a newer capture: drop the stale text, but still
+                # tell a custom caller the job is over (live mode waits on it).
+                if on_text is not None:
+                    on_text("")
+                return
+            (on_text or self._on_ocr_text)(text)
+
+        def failed(message: str) -> None:
+            self.status(f"OCR failed: {message}")
+            if on_error is not None:
+                on_error(message)
+
+        self.status("Reading text… (the first OCR loads the model, ~10 s)")
+        self._bg.run(lambda: self.ctx.ocr.read(image), done, failed)
+
+    def show_text(self, text: str) -> None:
+        self.source.setPlainText(text)
+        self.analyze(text, focus=False)
+
+    def _on_ocr_text(self, text: str) -> None:
         if not text:
             self.status("No text found in that box — try a tighter selection")
             return
@@ -298,7 +332,7 @@ class MainWindow(QMainWindow):
             self._watch_timer.stop()
             self._watcher = None
         if enabled != self.ctx.settings.watch_screenshots:
-            self._update_settings(watch_screenshots=enabled)
+            self.update_settings(watch_screenshots=enabled)
 
     def _poll_screenshots(self) -> None:
         if self._watcher is None:
@@ -308,13 +342,22 @@ class MainWindow(QMainWindow):
             self.raise_()
 
     def _set_fixed(self, enabled: bool) -> None:
-        self._update_settings(use_fixed_region=enabled)
+        self.update_settings(use_fixed_region=enabled)
         self.canvas.show_region(self.ctx.settings.fixed_region if enabled else None)
         if enabled and self.ctx.settings.fixed_region is None:
             self.status("Drag a box once; it will be reused for every new screenshot")
 
     # --- reading -----------------------------------------------------------
-    def analyze(self, text: str) -> None:
+    def current_analysis(self) -> SentenceAnalysis | None:
+        return self._analysis
+
+    def word_detail(self, index: int):
+        if self._analysis is None or not 0 <= index < len(self._analysis.words):
+            return None
+        word = self._analysis.words[index].word
+        return self.ctx.reader.detail(word) if word.is_content else None
+
+    def analyze(self, text: str, focus: bool = True) -> None:
         text = text.strip()
         if not text:
             return
@@ -326,7 +369,9 @@ class MainWindow(QMainWindow):
         selected = self.ruby.selected_index()
         if selected is not None:
             self.show_word(selected)
-        self.ruby.setFocus()
+        if focus:
+            self.ruby.setFocus()
+        self.analysisChanged.emit()
         self.status(f"{len(self._analysis.content_words)} words", 4000)
 
     def _render_sentence(self) -> None:
@@ -342,6 +387,7 @@ class MainWindow(QMainWindow):
             self.ruby.set_words(list(self._analysis.words))
             self.ruby.select(selected)
             self._render_sentence()
+            self.analysisChanged.emit()
             if selected is not None:
                 self.show_word(selected)
 
@@ -377,7 +423,7 @@ class MainWindow(QMainWindow):
             self.ctx.known.add_kanji(kanji)
         self._reannotate()
 
-    def _word_menu(self, index: int, pos: QPoint) -> None:
+    def word_menu(self, index: int, pos: QPoint) -> None:
         if self._analysis is None:
             return
         word = self._analysis.words[index].word
@@ -422,23 +468,28 @@ class MainWindow(QMainWindow):
 
     def _toggle_ruby(self, enabled: bool) -> None:
         self.ruby.set_show_ruby(enabled)
-        self._update_settings(show_furigana=enabled)
+        if self.live.overlay is not None:
+            self.live.overlay.ruby.set_show_ruby(enabled)
+        self.update_settings(show_furigana=enabled)
 
     def _toggle_jlpt(self, enabled: bool) -> None:
         self.ruby.set_show_jlpt(enabled)
-        self._update_settings(show_jlpt_colors=enabled)
+        if self.live.overlay is not None:
+            self.live.overlay.ruby.set_show_jlpt(enabled)
+        self.update_settings(show_jlpt_colors=enabled)
 
     def _font_delta(self, delta: int) -> None:
         size = min(FONT_MAX, max(FONT_MIN, self.ctx.settings.font_size + delta))
-        self._update_settings(font_size=size)
+        self.update_settings(font_size=size)
         self.ruby.set_font_size(size)
 
     def _set_on_top(self, enabled: bool) -> None:
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
         self.show()
         if enabled != self.ctx.settings.always_on_top:
-            self._update_settings(always_on_top=enabled)
+            self.update_settings(always_on_top=enabled)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._watch_timer.stop()
+        self.live.stop()
         super().closeEvent(event)

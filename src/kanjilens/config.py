@@ -34,6 +34,13 @@ class Settings:
     show_jlpt_colors: bool = True
     show_furigana: bool = True
     always_on_top: bool = False
+    # Live mode: watch a screen area continuously and show furigana in an overlay.
+    live_region: Region | None = None  # logical pixels relative to the screen's top-left
+    live_screen: str = ""  # QScreen name the region belongs to
+    live_interval_ms: int = 350
+    overlay_pos: tuple[int, int] | None = None  # global logical position of the overlay
+    overlay_font_size: int = 24
+    live_hotkey: str = "<ctrl>+<alt>+l"
 
     def with_changes(self, **changes) -> "Settings":
         return replace(self, **changes)
@@ -46,8 +53,11 @@ def _settings_path() -> Path:
 def _from_dict(raw: dict) -> Settings:
     known = {f.name for f in fields(Settings)}
     data = {k: v for k, v in raw.items() if k in known}
-    if isinstance(data.get("fixed_region"), dict):
-        data["fixed_region"] = Region(**data["fixed_region"])
+    for key in ("fixed_region", "live_region"):
+        if isinstance(data.get(key), dict):
+            data[key] = Region(**data[key])
+    if data.get("overlay_pos") is not None:
+        data["overlay_pos"] = tuple(int(v) for v in data["overlay_pos"])
     if "screenshot_dirs" in data:
         data["screenshot_dirs"] = tuple(str(d) for d in data["screenshot_dirs"])
     return Settings(**data)

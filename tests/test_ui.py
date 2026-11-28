@@ -134,12 +134,26 @@ def test_html_is_escaped(tokenizer, known, dictionary):
     assert "<b>日本" not in word_html(detail, False, set()) + html
 
 
-def test_stale_ocr_result_is_discarded(window):
-    window._ocr_generation = 2
-    window._on_ocr_text("古い", generation=1)
-    assert window.source.toPlainText() == ""
-    window._on_ocr_text("新しい", generation=2)
+def test_stale_ocr_result_is_discarded(window, monkeypatch):
+    jobs = []
+    monkeypatch.setattr(window._bg, "run", lambda fn, done, failed: jobs.append(done))
+    img = Image.new("RGB", (50, 50))
+    window.run_ocr(img)
+    window.run_ocr(img)
+    jobs[1]("新しい")
+    jobs[0]("古い")  # older job finishes last
     assert window.source.toPlainText() == "新しい"
+
+
+def test_stale_ocr_still_releases_custom_callers(window, monkeypatch):
+    jobs, seen = [], []
+    monkeypatch.setattr(window._bg, "run", lambda fn, done, failed: jobs.append(done))
+    img = Image.new("RGB", (50, 50))
+    window.run_ocr(img, on_text=seen.append)
+    window.run_ocr(img, on_text=seen.append)
+    jobs[0]("古い")
+    jobs[1]("新しい")
+    assert seen == ["", "新しい"]
 
 
 def test_ipc_roundtrip_from_another_process(qapp, monkeypatch):

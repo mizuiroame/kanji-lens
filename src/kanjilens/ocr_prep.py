@@ -23,6 +23,7 @@ PAD_PX = 8
 VERTICAL_ASPECT = 1.5  # taller than wide by this much => vertical writing
 SPARSE_INK_FRACTION = 0.15  # bands with less ink than this * the inkiest band are noise
 SPARSE_SIZE_FRACTION = 0.4  # ...or thinner than this * the thickest band
+MIN_LINE_PX = 32  # lines thinner than this are upscaled before OCR
 
 
 def normalize(image: Image.Image) -> np.ndarray:
@@ -119,15 +120,25 @@ def split_lines(image: Image.Image) -> list[Image.Image]:
     bands = _drop_sparse(mask, _bands(mask.sum(axis=0 if vertical else 1)), vertical)
     if vertical:
         bands = bands[::-1]  # vertical Japanese reads right to left
+    page = Image.fromarray(gray)
     pieces: list[Image.Image] = []
     for a, b in bands:
         sub = mask[:, a:b] if vertical else mask[a:b, :]
-        cross = np.nonzero(sub.any(axis=1 if vertical else 0))[0]
-        c0, c1 = int(cross.min()), int(cross.max()) + 1
-        if vertical:
-            box = (a, c0, b, c1)
-        else:
-            box = (c0, a, c1, b)
-        piece = Image.fromarray(gray).crop(box)
+        filled = np.nonzero(sub.any(axis=1 if vertical else 0))[0]
+        c0, c1 = int(filled.min()), int(filled.max()) + 1
+        box = (a, c0, b, c1) if vertical else (c0, a, c1, b)
+        piece = _upscale_small(page.crop(box), thickness=b - a)
         pieces.append(ImageOps.expand(piece, border=PAD_PX, fill=255))
     return pieces
+
+
+def _upscale_small(piece: Image.Image, thickness: int) -> Image.Image:
+    """Enlarge tiny text (small game fonts, high resolutions) before recognition.
+
+    Measured on sample captures: 14px-high lines were misread, upscaled to 32px
+    they read correctly; larger targets didn't help further.
+    """
+    if thickness >= MIN_LINE_PX:
+        return piece
+    factor = MIN_LINE_PX / max(thickness, 1)
+    return piece.resize((round(piece.width * factor), round(piece.height * factor)), Image.Resampling.LANCZOS)

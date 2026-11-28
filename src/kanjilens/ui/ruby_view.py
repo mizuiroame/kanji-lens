@@ -46,6 +46,7 @@ class RubyView(QWidget):
         self._show_jlpt = True
         self._show_ruby = True
         self._content_height = 0
+        self._placeholder = "Capture the screen or paste Japanese text to start"
         self.set_font_size(26)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -57,6 +58,10 @@ class RubyView(QWidget):
         self._ruby_font = QFont(self._base_font)
         self._ruby_font.setPointSizeF(max(7.0, points * RUBY_SCALE))
         self._relayout()
+
+    def set_placeholder(self, text: str) -> None:
+        self._placeholder = text
+        self.update()
 
     def set_show_jlpt(self, enabled: bool) -> None:
         self._show_jlpt = enabled
@@ -141,7 +146,7 @@ class RubyView(QWidget):
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         if not self._words:
             painter.setPen(QColor(theme.PAPER_DIM))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Capture the screen or paste Japanese text to start")
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._placeholder)
             return
         for laid in self._layout:
             self._paint_word(painter, laid)

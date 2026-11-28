@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 from .. import config, ipc, ocr, paths
 from ..dictionary.lookup import Dictionary, DictionaryUnavailable
-from ..hotkey import GlobalHotkey
+from ..hotkey import GlobalHotkeys
 from ..known import KnownStore
 from ..reader import Reader
 from ..text.tokenizer import default_tokenizer
@@ -45,10 +45,11 @@ def run(initial_command: str | None = None) -> int:
     if not server.listen():
         log.warning("IPC server unavailable; `kanjilens capture` won't reach this window")
 
-    hotkey = GlobalHotkey(window.ctx.settings.hotkey, window.hotkeyPressed.emit)
-    if hotkey.start():
-        window.status(f"Global hotkey: {window.ctx.settings.hotkey}", 6000)
-    app.aboutToQuit.connect(hotkey.stop)
+    settings = window.ctx.settings
+    hotkeys = GlobalHotkeys({settings.hotkey: window.hotkeyPressed.emit, settings.live_hotkey: window.liveHotkeyPressed.emit})
+    if hotkeys.start():
+        window.status(f"Hotkeys: capture {settings.hotkey} · live {settings.live_hotkey}", 6000)
+    app.aboutToQuit.connect(hotkeys.stop)
     app.aboutToQuit.connect(lambda: _shutdown(window))
 
     window.show()
@@ -62,6 +63,7 @@ SHUTDOWN_WAIT_MS = 5000
 
 def _shutdown(window: MainWindow) -> None:
     """Let in-flight OCR/translation finish (bounded), then close the databases."""
+    window.live.stop()
     window.background.wait(SHUTDOWN_WAIT_MS)
     window.ctx.known.close()
     window.ctx.reader.close()
@@ -70,6 +72,8 @@ def _shutdown(window: MainWindow) -> None:
 def _dispatch(window: MainWindow, command: str) -> None:
     if command in {"capture", "region"}:
         window.start_capture()
+    elif command == "live":
+        window.live.toggle()
     else:
         window.showNormal()
         window.raise_()
