@@ -1,0 +1,47 @@
+from __future__ import annotations
+
+import gzip
+from pathlib import Path
+
+import pytest
+
+from kanjilens.dictionary.build import build
+from kanjilens.dictionary.lookup import Dictionary
+from kanjilens.known import KnownStore
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("KANJILENS_HOME", str(tmp_path / "home"))
+
+
+@pytest.fixture
+def known(tmp_path) -> KnownStore:
+    store = KnownStore(tmp_path / "user.sqlite")
+    yield store
+    store.close()
+
+
+@pytest.fixture
+def dict_db(tmp_path) -> Path:
+    gz = tmp_path / "JMdict_e.gz"
+    gz.write_bytes(gzip.compress((FIXTURES / "jmdict_sample.xml").read_bytes()))
+    db = tmp_path / "dictionary.sqlite"
+    build(db, gz, [FIXTURES / "n5.csv", FIXTURES / "n3.csv"])
+    return db
+
+
+@pytest.fixture
+def dictionary(dict_db) -> Dictionary:
+    d = Dictionary(dict_db)
+    yield d
+    d.close()
+
+
+@pytest.fixture(scope="session")
+def tokenizer():
+    from kanjilens.text.tokenizer import FugashiTokenizer
+
+    return FugashiTokenizer()

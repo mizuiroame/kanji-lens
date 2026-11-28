@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE JMdict [
+<!ELEMENT JMdict (entry*)>
+<!ENTITY v1 "Ichidan verb">
+<!ENTITY v5k-s "Godan verb - Iku/Yuku special class">
+<!ENTITY vt "transitive verb">
+<!ENTITY vi "intransitive verb">
+<!ENTITY n "noun (common) (futsuumeishi)">
+<!ENTITY adj-i "adjective (keiyoushi)">
+<!ENTITY uk "word usually written using kana alone">
+]>
+<JMdict>
+<entry>
+<ent_seq>1358280</ent_seq>
+<k_ele><keb>食べる</keb><ke_pri>ichi1</ke_pri><ke_pri>news1</ke_pri><ke_pri>nf19</ke_pri></k_ele>
+<k_ele><keb>喰べる</keb></k_ele>
+<r_ele><reb>たべる</reb><re_pri>ichi1</re_pri></r_ele>
+<sense><pos>&v1;</pos><pos>&vt;</pos><gloss>to eat</gloss></sense>
+<sense><gloss>to live on (e.g. a salary)</gloss></sense>
+</entry>
+<entry>
+<ent_seq>1578850</ent_seq>
+<k_ele><keb>行く</keb><ke_pri>ichi1</ke_pri><ke_pri>news1</ke_pri><ke_pri>nf02</ke_pri></k_ele>
+<r_ele><reb>いく</reb><re_pri>ichi1</re_pri></r_ele>
+<r_ele><reb>ゆく</reb></r_ele>
+<sense><pos>&v5k-s;</pos><pos>&vi;</pos><gloss>to go</gloss><gloss>to move (towards)</gloss></sense>
+</entry>
+<entry>
+<ent_seq>1464530</ent_seq>
+<k_ele><keb>日本</keb><ke_pri>news1</ke_pri><ke_pri>nf01</ke_pri></k_ele>
+<r_ele><reb>にほん</reb><re_pri>news1</re_pri></r_ele>
+<r_ele><reb>にっぽん</reb></r_ele>
+<sense><pos>&n;</pos><gloss>Japan</gloss></sense>
+</entry>
+<entry>
+<ent_seq>2000001</ent_seq>
+<k_ele><keb>日本</keb></k_ele>
+<r_ele><reb>ひもと</reb></r_ele>
+<sense><pos>&n;</pos><gloss>Himoto (fake rare reading for tests)</gloss></sense>
+</entry>
+<entry>
+<ent_seq>1000320</ent_seq>
+<k_ele><keb>彼処</keb></k_ele>
+<r_ele><reb>あそこ</reb><re_pri>ichi1</re_pri></r_ele>
+<sense><pos>&n;</pos><misc>&uk;</misc><gloss>there</gloss><gloss>over there</gloss></sense>
+</entry>
+<entry>
+<ent_seq>1000010</ent_seq>
+<k_ele><keb>九</keb><ke_pri>ichi1</ke_pri><ke_pri>nf01</ke_pri></k_ele>
+<r_ele><reb>きゅう</reb><re_pri>ichi1</re_pri></r_ele>
+<r_ele><reb>この</reb></r_ele>
+<sense><pos>&n;</pos><gloss>nine</gloss></sense>
+</entry>
+<entry>
+<ent_seq>1582920</ent_seq>
+<k_ele><keb>此の</keb></k_ele>
+<r_ele><reb>この</reb><re_pri>ichi1</re_pri></r_ele>
+<sense><pos>&n;</pos><misc>&uk;</misc><gloss>this</gloss></sense>
+</entry>
+<entry>
+<ent_seq>1000000</ent_seq>
+<r_ele><reb>ヽ</reb></r_ele>
+<sense><pos>&n;</pos><gloss xml:lang="ger">Wiederholungszeichen</gloss></sense>
+</entry>
+</JMdict>

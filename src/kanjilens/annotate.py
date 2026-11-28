@@ -1,0 +1,75 @@
+"""Decide where furigana is shown, honoring the user's known words/kanji."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+from .text.furigana import Segment, align
+from .text.words import Word
+
+
+class KnownLookup(Protocol):
+    def is_word_known(self, lemma: str) -> bool: ...
+    def is_kanji_known(self, kanji: str) -> bool: ...
+
+
+@dataclass(frozen=True)
+class AnnotatedWord:
+    word: Word
+    segments: tuple[Segment, ...]
+    known: bool
+    jlpt: int | None = None  # 5..1, None when not in the lists
+
+
+def _hide_known_kanji(segment: Segment, known: KnownLookup) -> Segment:
+    if segment.ruby is None:
+        return segment
+    kanji = [ch for ch in segment.text if ch not in "々ヶヵ〆"]
+    if kanji and all(known.is_kanji_known(ch) for ch in kanji):
+        return Segment(segment.text, None)
+    return segment
+
+
+def annotate_word(word: Word, known: KnownLookup, jlpt: int | None = None) -> AnnotatedWord:
+    is_known = word.is_content and known.is_word_known(word.lemma)
+    segments: list[Segment] = []
+    for tok in word.tokens:
+        for seg in align(tok.surface, tok.reading):
+            if is_known:
+                segments.append(Segment(seg.text, None))
+            else:
+                segments.append(_hide_known_kanji(seg, known))
+    return AnnotatedWord(word=word, segments=tuple(_merge_plain(segments)), known=is_known, jlpt=jlpt)
+
+
+def _merge_plain(segments: list[Segment]) -> list[Segment]:
+    """Join adjacent ruby-less segments so rendering produces fewer pieces."""
+    merged: list[Segment] = []
+    for seg in segments:
+        if merged and seg.ruby is None and merged[-1].ruby is None:
+            merged[-1] = Segment(merged[-1].text + seg.text, None)
+        else:
+            merged.append(seg)
+    return merged
+
+
+def to_ruby_html(words: list[AnnotatedWord]) -> str:
+    """HTML with <ruby> tags; handy for export and debugging."""
+    from html import escape
+
+    parts: list[str] = []
+    for aw in words:
+        for seg in aw.segments:
+            if seg.ruby:
+                parts.append(f"<ruby>{escape(seg.text)}<rt>{escape(seg.ruby)}</rt></ruby>")
+            else:
+                parts.append(escape(seg.text))
+    return "".join(parts)
+
+
+def to_bracket_text(words: list[AnnotatedWord]) -> str:
+    """Plain-text furigana: 食[た]べる. Used by the CLI."""
+    return "".join(
+        f"{seg.text}[{seg.ruby}]" if seg.ruby else seg.text for aw in words for seg in aw.segments
+    )
