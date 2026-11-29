@@ -238,3 +238,22 @@ def test_card_is_wide_not_tall(window, monkeypatch):
     card = window.hover.card
     assert card.width() > card.height()
     assert card.sentence._ruby_font.pointSizeF() >= 13
+
+
+def test_known_hotkey_works_right_after_card_hides(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    window.hover.card.hide()  # e.g. the game's menu bar grabbed Alt for a moment
+    window.hover.toggle_known_hovered()
+    assert window.ctx.known.is_word_known("行く")
+
+
+def test_known_hotkey_ignored_when_nothing_was_hovered_recently(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    window.hover.card.hide()
+    window.hover._hovered_at -= 10
+    window.hover.toggle_known_hovered()
+    assert not window.ctx.known.is_word_known("行く")

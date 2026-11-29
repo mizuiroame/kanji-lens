@@ -96,6 +96,7 @@ class GlobalHotkeys:
         def poll() -> None:
             for state, callback in self._states:
                 if state.update(is_pressed):
+                    log.info("hotkey fired: %s", state.chord)
                     callback()
 
         self._timer = QTimer()

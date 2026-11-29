@@ -30,7 +30,39 @@ def build_context() -> AppContext:
     return AppContext(reader=reader, known=known, ocr=ocr.OcrEngine(), settings=config.load())
 
 
+LOG_BYTES = 2_000_000
+
+
+def _setup_diagnostics() -> None:
+    """Log to a file: the GUI runs under pythonw where stderr doesn't exist.
+
+    Also routes uncaught exceptions (including ones raised inside Qt slots)
+    and native crashes (faulthandler) into the same file.
+    """
+    import faulthandler
+    from logging.handlers import RotatingFileHandler
+
+    log_path = paths.data_dir() / "kanjilens.log"
+    handler = RotatingFileHandler(log_path, maxBytes=LOG_BYTES, backupCount=1, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    crash_file = open(paths.data_dir() / "crash.log", "a", encoding="utf-8")  # noqa: SIM115 - kept open for faulthandler
+    faulthandler.enable(file=crash_file)
+
+    def excepthook(kind, value, tb) -> None:
+        logging.getLogger("kanjilens").error("uncaught exception", exc_info=(kind, value, tb))
+
+    sys.excepthook = excepthook
+    if sys.stderr is None:  # pythonw: libraries that print progress would crash on None
+        sys.stderr = open(paths.data_dir() / "stderr.log", "a", encoding="utf-8")  # noqa: SIM115
+    if sys.stdout is None:
+        sys.stdout = sys.stderr
+
+
 def run(initial_command: str | None = None) -> int:
+    _setup_diagnostics()
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("KanjiLens")
     app.setDesktopFileName("io.github.kanjilens")

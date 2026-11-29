@@ -37,6 +37,7 @@ CURSOR_INTERVAL_MS = 50
 HIDE_GRACE_MS = 350
 TRANSLATION_CACHE = 200
 FLASH_SECONDS = 2.5
+RECENT_HOVER_SECONDS = 3.0
 FOOTER_HINT = "Ctrl+Alt+K mark word known · Ctrl+Alt+H hover off"
 TRANSLATING = "translating…"
 TRANSLATION_NOT_INSTALLED = "Offline translation not installed — run: kanjilens setup --translation"
@@ -77,6 +78,7 @@ class HoverSession(QObject):
         self._current_sentence = ""
         self._flash = ""
         self._flash_until = 0.0
+        self._hovered_at = 0.0
         self._translation_missing = False
         self._scan = QTimer(self, interval=SCAN_INTERVAL_MS, timeout=self.scan)
         self._cursor = QTimer(self, interval=CURSOR_INTERVAL_MS, timeout=self.track_cursor)
@@ -178,6 +180,7 @@ class HoverSession(QObject):
     def _show(self, frame: _Frame, paragraph: Paragraph, words, spans, index: int, pos: QPoint) -> None:
         word = words[index].word
         self._hovered_lemma = word.lemma
+        self._hovered_at = time.monotonic()
         detail = self.window.ctx.reader.detail(word)
         known = self.window.ctx.known.is_word_known(word.lemma)
         s0, s1 = sentence_span(paragraph.text, spans[index][0])
@@ -257,7 +260,11 @@ class HoverSession(QObject):
 
     def toggle_known_hovered(self) -> None:
         lemma = self._hovered_lemma
-        if lemma is None or not self.card.isVisible():
+        recent = time.monotonic() - self._hovered_at < RECENT_HOVER_SECONDS
+        log.info("known hotkey: lemma=%s card_visible=%s recent=%s", lemma, self.card.isVisible(), recent)
+        # Pressing the chord can briefly hide the card (focus/menu changes in the
+        # game), so a word hovered a moment ago still counts.
+        if lemma is None or not (self.card.isVisible() or recent):
             return
         known = self.window.ctx.known
         if known.is_word_known(lemma):
