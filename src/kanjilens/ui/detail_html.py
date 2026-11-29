@@ -151,8 +151,8 @@ def hover_html(detail: WordDetail, known_word: bool) -> str:
     badge = _badge(detail.jlpt)
     known = f'&nbsp;&nbsp;<span style="color:{theme.PAPER_DIM};">✓ known</span>' if known_word else ""
     parts = [
-        f'<span style="font-size:22pt;">{escape(word.lemma)}</span>&nbsp;&nbsp;'
-        f'<span style="font-size:13pt; color:{theme.RUBY};">{escape(word.lemma_reading)}</span>',
+        f'<span style="font-size:26pt;">{escape(word.lemma)}</span>&nbsp;&nbsp;'
+        f'<span style="font-size:15pt; color:{theme.RUBY};">{escape(word.lemma_reading)}</span>',
         f'<div style="margin-top:2px;">{badge}{known}</div>',
     ]
     if word.surface != word.lemma or detail.grammar:
@@ -166,10 +166,10 @@ def hover_html(detail: WordDetail, known_word: bool) -> str:
         senses = detail.entries[0].senses[:HOVER_SENSES]
         items = "".join(
             f'<li><span style="color:{theme.PAPER_DIM}; font-size:8.5pt;">{escape(" · ".join(short_pos(s.pos)))}</span>'
-            f'{"<br>" if s.pos else ""}{escape("; ".join(s.glosses[:4]))}</li>'
+            f'{"<br>" if s.pos else ""}<span style="font-size:11.5pt;">{escape("; ".join(s.glosses[:4]))}</span></li>'
             for s in senses
         )
-        parts.append(f'<ol style="margin:6px 0 0 -18px;">{items}</ol>')
+        parts.append(f'<ol style="margin:8px 0 0 -18px;">{items}</ol>')
     else:
         parts.append(f'<p style="color:{theme.PAPER_DIM};">No dictionary entry found.</p>')
     return "".join(parts)

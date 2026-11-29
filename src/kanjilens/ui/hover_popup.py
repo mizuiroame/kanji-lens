@@ -9,17 +9,20 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ..annotate import AnnotatedWord
 from ..capture import screen as screen_capture
 from . import theme
 from .ruby_view import RubyView
 
-CARD_WIDTH = 440
+CARD_WIDTH = 860
+WORD_COLUMN_PX = 290
 CARD_ALPHA = 240
 CURSOR_OFFSET = QPoint(18, 22)
-SENTENCE_FONT_PT = 15
+SENTENCE_FONT_PT = 17
+SENTENCE_RUBY_SCALE = 0.62  # furigana big enough to actually read (~10.5pt)
+SENTENCE_MIN_RUBY_PT = 10.0
 UNDERLINE_PX = 3
 
 _OVERLAY_FLAGS = (
@@ -38,6 +41,10 @@ def _make_passive(widget: QWidget) -> None:
 
 
 class HoverCard(QWidget):
+    """Two columns so the card grows sideways, not down over the game text:
+    left = the word (reading, JLPT, meanings, grammar); right = the sentence
+    with readable furigana and its translation."""
+
     def __init__(self) -> None:
         super().__init__(None, _OVERLAY_FLAGS)
         _make_passive(self)
@@ -45,22 +52,42 @@ class HoverCard(QWidget):
         self.setStyleSheet(f"QWidget {{ background: transparent; color: {theme.PAPER}; }}"
                            f"QLabel#caption {{ color: {theme.PAPER_DIM}; font-size: 8.5pt; letter-spacing: 1px; }}")
         self.header = QLabel(textFormat=Qt.TextFormat.RichText, wordWrap=True)
+        self.header.setFixedWidth(WORD_COLUMN_PX)
+        self.header.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+
         caption = QLabel("SENTENCE")
         caption.setObjectName("caption")
         self.sentence = RubyView()
-        self.sentence.set_font_size(SENTENCE_FONT_PT)
+        self.sentence.set_font_size(SENTENCE_FONT_PT, ruby_scale=SENTENCE_RUBY_SCALE, min_ruby_pt=SENTENCE_MIN_RUBY_PT)
         self.sentence.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.translation = QLabel(wordWrap=True)
-        self.translation.setStyleSheet(f"color: {theme.PAPER}; font-style: italic;")
+        self.translation.setStyleSheet(f"color: {theme.PAPER}; font-size: 12pt;")
+        translation_caption = QLabel("TRANSLATION · machine, approximate")
+        translation_caption.setObjectName("caption")
+        right = QVBoxLayout()
+        right.setSpacing(4)
+        right.addWidget(caption)
+        right.addWidget(self.sentence)
+        right.addSpacing(6)
+        right.addWidget(translation_caption)
+        right.addWidget(self.translation)
+        right.addStretch(1)
+
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.VLine)
+        divider.setStyleSheet(f"color: {theme.INK_LINE};")
+        columns = QHBoxLayout()
+        columns.setSpacing(14)
+        columns.addWidget(self.header, 0, Qt.AlignmentFlag.AlignTop)
+        columns.addWidget(divider)
+        columns.addLayout(right, 1)
+
         self.footer = QLabel()
         self.footer.setObjectName("caption")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 10)
         layout.setSpacing(6)
-        layout.addWidget(self.header)
-        layout.addWidget(caption)
-        layout.addWidget(self.sentence)
-        layout.addWidget(self.translation)
+        layout.addLayout(columns)
         layout.addWidget(self.footer)
         self.setFixedWidth(CARD_WIDTH)
         self._excluded = False
@@ -72,12 +99,15 @@ class HoverCard(QWidget):
         self.sentence.select(highlight)
         self.set_translation(translation)
         self.footer.setText(footer)
-        self.adjustSize()
+        self._fit()
 
     def set_translation(self, text: str) -> None:
         self.translation.setText(text)
-        self.translation.setVisible(bool(text))
-        self.adjustSize()
+        self._fit()
+
+    def _fit(self) -> None:
+        self.layout().activate()
+        self.resize(CARD_WIDTH, self.layout().minimumSize().height())
 
     def show_near(self, cursor: QPoint) -> None:
         screen = self.screen().availableGeometry() if self.screen() else QRect(0, 0, 1920, 1080)

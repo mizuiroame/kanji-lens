@@ -35,6 +35,8 @@ SCAN_INTERVAL_MS = 500
 CURSOR_INTERVAL_MS = 50
 HIDE_GRACE_MS = 350
 TRANSLATION_CACHE = 200
+TRANSLATING = "translating…"
+TRANSLATION_NOT_INSTALLED = "Offline translation not installed — run: kanjilens setup --translation"
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,8 @@ class HoverSession(QObject):
         self._hovered_lemma: str | None = None
         self._annotated: dict[str, list[AnnotatedWord]] = {}
         self._translations: dict[str, str] = {}
+        self._pending_translations: set[str] = set()
+        self._current_sentence = ""
         self._translation_missing = False
         self._scan = QTimer(self, interval=SCAN_INTERVAL_MS, timeout=self.scan)
         self._cursor = QTimer(self, interval=CURSOR_INTERVAL_MS, timeout=self.track_cursor)
@@ -206,28 +210,40 @@ class HoverSession(QObject):
 
     # --- translation & known words ---------------------------------------------------
     def _translation_text(self, sentence: str) -> str:
+        """Cached translation, or a status line while one is computed in the background."""
+        self._current_sentence = sentence
         if sentence in self._translations:
             return self._translations[sentence]
         if self._translation_missing:
-            return ""
-        self.window.background.run(
-            lambda: translate.translate(sentence),
-            lambda text: self._on_translation(sentence, text),
-            self._on_translation_error,
-        )
-        return "translating…"
+            return TRANSLATION_NOT_INSTALLED
+        if sentence not in self._pending_translations:
+            self._pending_translations.add(sentence)
+            self.window.background.run(
+                lambda: translate.translate(sentence),
+                lambda text: self._on_translation(sentence, text),
+                lambda message: self._on_translation_error(sentence, message),
+            )
+        return TRANSLATING
 
     def _on_translation(self, sentence: str, text: str) -> None:
-        self._translations[sentence] = text
+        self._pending_translations.discard(sentence)
+        self._translations[sentence] = text or "(no translation)"
         if len(self._translations) > TRANSLATION_CACHE:
             self._translations.pop(next(iter(self._translations)))
-        if self._hovered is not None and self.card.isVisible():
-            self.card.set_translation(text)
+        # Only touch the card if it still shows this sentence (the mouse may have moved on).
+        if self._current_sentence == sentence and self.card.isVisible():
+            self.card.set_translation(self._translations[sentence])
 
-    def _on_translation_error(self, message: str) -> None:
-        self._translation_missing = True  # don't retry on every hover
-        self.card.set_translation("")
-        log.info("translation unavailable: %s", message)
+    def _on_translation_error(self, sentence: str, message: str) -> None:
+        self._pending_translations.discard(sentence)
+        log.info("translation failed: %s", message)
+        if any(hint in message for hint in ("not installed", "model missing")):
+            self._translation_missing = True  # permanent: stop asking
+            text = TRANSLATION_NOT_INSTALLED
+        else:
+            text = "(translation failed — hover again to retry)"  # transient: not cached
+        if self._current_sentence == sentence and self.card.isVisible():
+            self.card.set_translation(text)
 
     def toggle_known_hovered(self) -> None:
         lemma = self._hovered_lemma

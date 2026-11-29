@@ -15,6 +15,7 @@ PADDING = 18
 WORD_GAP = 3
 LINE_GAP = 14
 RUBY_SCALE = 0.48
+MIN_RUBY_PT = 7.0
 UNDERLINE_H = 3
 
 
@@ -53,10 +54,10 @@ class RubyView(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
     # --- public API ------------------------------------------------------
-    def set_font_size(self, points: int) -> None:
+    def set_font_size(self, points: int, ruby_scale: float = RUBY_SCALE, min_ruby_pt: float = MIN_RUBY_PT) -> None:
         self._base_font = theme.japanese_font(points)
         self._ruby_font = QFont(self._base_font)
-        self._ruby_font.setPointSizeF(max(7.0, points * RUBY_SCALE))
+        self._ruby_font.setPointSizeF(max(min_ruby_pt, points * ruby_scale))
         self._relayout()
 
     def set_placeholder(self, text: str) -> None:

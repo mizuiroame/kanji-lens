@@ -181,3 +181,59 @@ def test_non_japanese_lines_are_dropped(window):
     window.hover.start(FakeTarget())
     settle(window)
     assert window.hover._frame.scene.text_signature == (TEXT,)
+
+
+def _pending_jobs(window, monkeypatch):
+    jobs = []
+    monkeypatch.setattr(window.background, "run", lambda fn, done, failed: jobs.append((fn, done, failed)))
+    return jobs
+
+
+def test_late_translation_does_not_land_on_another_sentence(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    jobs = _pending_jobs(window, monkeypatch)
+    window.hover.card.show()
+    assert window.hover._translation_text("文一。") == "translating…"
+    assert window.hover._translation_text("文二。") == "translating…"  # mouse moved on
+    jobs[0][1]("Sentence one.")  # first result arrives late
+    assert window.hover.card.translation.text() != "Sentence one."
+    jobs[1][1]("Sentence two.")
+    assert window.hover.card.translation.text() == "Sentence two."
+    assert window.hover._translation_text("文一。") == "Sentence one."  # cached for later
+
+
+def test_same_sentence_is_translated_once(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    jobs = _pending_jobs(window, monkeypatch)
+    for _ in range(5):
+        window.hover._translation_text("同じ文。")
+    assert len(jobs) == 1
+
+
+def test_transient_failure_does_not_disable_translation(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    jobs = _pending_jobs(window, monkeypatch)
+    window.hover._translation_text("文。")
+    jobs[0][2]("CUDA hiccup")
+    assert not window.hover._translation_missing
+    window.hover._translation_text("文。")
+    assert len(jobs) == 2  # retried
+
+
+def test_missing_model_is_reported_once(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    jobs = _pending_jobs(window, monkeypatch)
+    window.hover._translation_text("文。")
+    jobs[0][2]("ja->en model missing. Run: kanjilens setup --translation")
+    assert "not installed" in window.hover._translation_text("別の文。")
+    assert len(jobs) == 1
+
+
+def test_card_is_wide_not_tall(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    card = window.hover.card
+    assert card.width() > card.height()
+    assert card.sentence._ruby_font.pointSizeF() >= 10

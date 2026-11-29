@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import logging
+import threading
 
 log = logging.getLogger(__name__)
 
 SOURCE, TARGET = "ja", "en"
+# Argos/CTranslate2 isn't safe to call from several threads at once; the UI's
+# thread pool can easily do that while the mouse moves between sentences.
+_LOCK = threading.Lock()
 
 
 class TranslationUnavailable(RuntimeError):
@@ -47,6 +51,7 @@ def translate(text: str) -> str:
     if not text:
         return ""
     _, translate_mod = _argos()
-    if not is_model_installed():
-        raise TranslationUnavailable("ja->en model missing. Run: kanjilens setup --translation")
-    return translate_mod.translate(text, SOURCE, TARGET)
+    with _LOCK:
+        if not is_model_installed():
+            raise TranslationUnavailable("ja->en model missing. Run: kanjilens setup --translation")
+        return translate_mod.translate(text, SOURCE, TARGET)
