@@ -1,0 +1,183 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PIL import Image
+from PySide6.QtCore import QPoint, QRect
+from PySide6.QtWidgets import QApplication
+
+from kanjilens.config import Settings
+from kanjilens.reader import Reader
+from kanjilens.scene.detect import Box
+from kanjilens.ui.main_window import AppContext, MainWindow
+from kanjilens.ui.targets import physical_to_logical
+from kanjilens.capture.windows import Rect, parse_geometry
+
+from .test_ui import FakeOcr
+
+LINE = Box(100, 100, 700, 150)
+TEXT = "日本に行きたい。"
+
+
+class FakeDetector:
+    def __init__(self, boxes):
+        self.boxes = boxes
+
+    def detect(self, image):
+        return list(self.boxes)
+
+
+class FakeTarget:
+    label = "Fake game"
+
+    def __init__(self, rect=QRect(200, 100, 800, 400)):
+        self._rect = rect
+        self.covered = False
+
+    def rect(self):
+        return self._rect
+
+    def grab(self, rect):
+        return Image.new("RGB", (rect.width(), rect.height()), "white")
+
+    def under_cursor(self):
+        return not self.covered
+
+
+class LineOcr(FakeOcr):
+    def read_line(self, crop, vertical=False):
+        self.calls.append(crop.size)
+        return TEXT
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(qapp, tokenizer, known, dictionary, monkeypatch):
+    monkeypatch.setattr("kanjilens.config.save", lambda settings, path=None: None)
+    monkeypatch.setattr("kanjilens.translate.translate", lambda text: "I want to go to Japan.")
+    win = MainWindow(AppContext(Reader(tokenizer, known, dictionary), known, LineOcr(), Settings(watch_screenshots=False)))
+    win.hover.tracker._detector = FakeDetector([LINE])
+    yield win
+    win.hover.stop()
+    win.background.wait()
+    win.close()
+
+
+def settle(win, scans=2):
+    for _ in range(scans):
+        win.hover.scan()
+        win.background.wait()
+        for _ in range(5):
+            QApplication.processEvents()
+
+
+def point_at(monkeypatch, win, char_index, text=TEXT):
+    target = win.hover.target.rect()
+    step = LINE.width / len(text)
+    pos = QPoint(target.x() + LINE.x0 + int(step * (char_index + 0.5)), target.y() + 125)
+    monkeypatch.setattr("kanjilens.ui.hover_session.QCursor.pos", staticmethod(lambda: pos))
+    win.hover.track_cursor()
+    win.background.wait()
+    QApplication.processEvents()
+
+
+def test_hovering_a_word_shows_card_with_reading_meaning_sentence_translation(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    card = window.hover.card
+    assert card.isVisible() and window.hover.highlight.isVisible()
+    header = card.header.text()
+    assert "行く" in header and "いく" in header and "to go" in header and "JLPT N5" in header
+    assert "".join(aw.word.surface for aw in card.sentence.words()) == TEXT
+    assert card.sentence.words()[card.sentence.selected_index()].word.lemma == "行く"
+    assert card.translation.text() == "I want to go to Japan."
+
+
+def test_particles_and_empty_space_hide_the_card(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    point_at(monkeypatch, window, TEXT.index("に"))  # particle
+    window.hover._hide.timeout.emit()
+    assert not window.hover.card.isVisible()
+
+
+def test_unchanged_text_is_not_reread(window):
+    window.hover.start(FakeTarget())
+    settle(window, scans=5)
+    assert window.ctx.ocr.calls == [(LINE.width + 12, LINE.height + 12)]  # one OCR for one line (crop padded)
+
+
+def test_known_hotkey_toggles_hovered_word(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    window.hover.toggle_known_hovered()
+    assert window.ctx.known.is_word_known("行く")
+    assert "✓ known" in window.hover.card.header.text()
+    window.hover.toggle_known_hovered()
+    assert not window.ctx.known.is_word_known("行く")
+
+
+def test_card_follows_moved_window(window, monkeypatch):
+    target = FakeTarget()
+    window.hover.start(target)
+    settle(window)
+    target._rect = QRect(500, 300, 800, 400)  # user dragged the game window
+    settle(window, scans=1)
+    point_at(monkeypatch, window, TEXT.index("日"))
+    assert window.hover.card.isVisible()
+    assert "日本" in window.hover.card.header.text()
+
+
+def test_stop_hides_everything(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, 0)
+    window.hover.stop()
+    assert not window.hover.active and not window.hover.card.isVisible()
+
+
+def test_minimised_window_is_skipped(window):
+    class Gone(FakeTarget):
+        def rect(self):
+            return None
+
+    window.hover.start(Gone())
+    window.hover.scan()
+    assert window.ctx.ocr.calls == []
+
+
+def test_geometry_helpers(qapp):
+    assert parse_geometry("WINDOW=1\nX=10\nY=20\nWIDTH=640\nHEIGHT=480\nSCREEN=0") == Rect(10, 20, 640, 480)
+    assert parse_geometry("garbage") is None
+    logical = physical_to_logical(Rect(100, 100, 640, 480))
+    assert logical.width() > 0 and logical.height() > 0
+
+
+def test_no_card_when_another_window_covers_the_game(window, monkeypatch):
+    target = FakeTarget()
+    window.hover.start(target)
+    settle(window)
+    target.covered = True  # e.g. VS Code in front of the emulator
+    point_at(monkeypatch, window, TEXT.index("行"))
+    window.hover._hide.timeout.emit()
+    assert not window.hover.card.isVisible()
+
+
+def test_non_japanese_lines_are_dropped(window):
+    class Mixed(FakeDetector):
+        pass
+
+    window.hover.tracker._detector = Mixed([Box(0, 0, 300, 20), LINE])
+    texts = iter(["Archivo Emulación Ver", TEXT])
+    window.hover.tracker._read_line = lambda crop, vertical=False: next(texts)
+    window.hover.start(FakeTarget())
+    settle(window)
+    assert window.hover._frame.scene.text_signature == (TEXT,)

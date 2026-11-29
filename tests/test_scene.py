@@ -1,0 +1,153 @@
+import numpy as np
+from PIL import Image, ImageDraw
+
+from kanjilens.scene.detect import Box, is_ruby, merge_fragments, postprocess, reading_order
+from kanjilens.scene.layout import Scene, TextLine, paragraphs, sentence_span
+from kanjilens.scene.lines import chunk_spans, line_pieces
+from kanjilens.scene.tracker import SceneTracker, iou
+
+
+# --- detection post-processing ---------------------------------------------------
+def test_furigana_above_a_line_is_dropped():
+    line = Box(100, 120, 900, 180)
+    ruby = Box(120, 95, 200, 115)
+    far_small = Box(120, 10, 200, 30)  # small text far away is real text, keep it
+    assert is_ruby(ruby, [line, ruby])
+    assert not is_ruby(far_small, [line, far_small])
+    assert postprocess([line, ruby, far_small]) == [far_small, line]
+
+
+def test_same_row_fragments_merge():
+    parts = [Box(100, 100, 500, 160), Box(520, 102, 560, 158), Box(570, 100, 900, 160)]
+    assert merge_fragments(parts) == [Box(100, 100, 900, 160)]
+
+
+def test_separate_rows_do_not_merge():
+    rows = [Box(100, 100, 900, 160), Box(100, 200, 900, 260)]
+    assert merge_fragments(rows) == rows
+
+
+def test_reading_order_horizontal_then_vertical_right_to_left():
+    h1, h2 = Box(0, 0, 400, 40), Box(0, 60, 400, 100)
+    v_left, v_right = Box(10, 200, 40, 500), Box(60, 200, 90, 500)
+    assert reading_order([v_left, h2, v_right, h1]) == [h1, h2, v_right, v_left]
+
+
+# --- line chunking -------------------------------------------------------------------
+def test_long_lines_are_cut_in_gaps():
+    occupied = np.ones(1000, dtype=bool)
+    occupied[[300, 301, 590, 610, 900]] = False  # gaps between glyphs
+    spans = chunk_spans(occupied, thickness=50)
+    assert spans[0] == (0, 301) or spans[0] == (0, 300)
+    assert all(not occupied[b] for _, b in spans[:-1])
+    assert spans[-1][1] == 1000
+
+
+def test_short_line_is_one_piece():
+    assert chunk_spans(np.ones(200, dtype=bool), thickness=50) == [(0, 200)]
+
+
+def test_line_pieces_invert_upscale_and_keep_vertical_strips():
+    crop = Image.new("RGB", (400, 20), (10, 10, 40))  # light text on dark, small
+    ImageDraw.Draw(crop).rectangle((5, 5, 395, 15), fill="white")
+    pieces = line_pieces(crop, vertical=False)
+    assert pieces and pieces[0].getpixel((0, 0)) == 255  # light background after inversion + pad
+    assert pieces[0].height == 32 + 16  # upscaled to 32px + padding
+    vertical = line_pieces(Image.new("RGB", (40, 400), "white"), vertical=True)
+    assert all(p.height >= p.width for p in vertical)
+
+
+# --- layout / hit testing --------------------------------------------------------------
+def _lines():
+    return [
+        TextLine(Box(100, 100, 1000, 160), "記憶を失ったあなたが、海上の崖で再会"),
+        TextLine(Box(30, 90, 90, 300), "ワ"),  # a logo in between, in reading order
+        TextLine(Box(100, 200, 1000, 260), "した空木探偵事務所の助手仲間あゆみは。"),
+        TextLine(Box(100, 600, 600, 660), "ようやく思い出した。"),
+    ]
+
+
+def test_paragraphs_span_line_breaks_and_skip_interlopers():
+    paras = paragraphs(sorted(_lines(), key=lambda l: l.box.y0))
+    texts = [p.text for p in paras]
+    assert "記憶を失ったあなたが、海上の崖で再会した空木探偵事務所の助手仲間あゆみは。" in texts
+    assert "ようやく思い出した。" in texts and "ワ" in texts
+
+
+def test_hit_maps_cursor_to_character():
+    scene = Scene.from_lines(_lines())
+    line = _lines()[0]
+    step = line.box.width / len(line.text)
+    hit = scene.hit(line.box.x0 + step * 11.5, 130)  # 12th char: 海
+    assert hit.paragraph.text[hit.offset] == "海"
+    assert scene.hit(5, 5) is None
+
+
+def test_span_boxes_cross_line_breaks():
+    para = Scene.from_lines(_lines()).paragraphs[0]
+    start = para.text.index("再会")
+    boxes = para.span_boxes(start, start + 4)  # 再会 + した (wraps to the next line)
+    assert len(boxes) == 2 and boxes[0].y0 == 100 and boxes[1].y0 == 200
+
+
+def test_vertical_line_hit():
+    line = TextLine(Box(0, 0, 40, 400), "探偵倶楽部")
+    assert line.char_index_at(20, 390) == 4
+    assert line.char_index_at(20, 10) == 0
+
+
+def test_sentence_span_keeps_closing_quotes():
+    text = "彼は言った。「海上の崖で会う。」それから帰った。"
+    assert text[slice(*sentence_span(text, text.index("崖")))] == "「海上の崖で会う。」"
+    assert text[slice(*sentence_span(text, 0))] == "彼は言った。"
+    assert text[slice(*sentence_span(text, len(text) - 2))] == "それから帰った。"
+
+
+# --- tracker ---------------------------------------------------------------------------
+class FakeDetector:
+    def __init__(self, boxes):
+        self.boxes = boxes
+
+    def detect(self, image):
+        return list(self.boxes)
+
+
+def _frame(text_color=255, bg=30):
+    img = Image.new("RGB", (800, 300), (bg, bg, bg + 20))
+    draw = ImageDraw.Draw(img)
+    for x in range(110, 700, 30):
+        draw.rectangle((x, 110, x + 18, 150), fill=(text_color,) * 3)
+    return img
+
+
+def test_tracker_waits_for_stable_boxes_then_reads_once():
+    reads = []
+    tracker = SceneTracker(FakeDetector([Box(100, 100, 710, 160)]), lambda crop, v: reads.append(1) or "勇者よ")
+    assert tracker.update(_frame()) is None  # first sighting: wait a tick
+    scene = tracker.update(_frame())
+    assert scene.text_signature == ("勇者よ",)
+    assert tracker.update(_frame()) is None  # unchanged: no update, no OCR
+    assert len(reads) == 1
+
+
+def test_tracker_ignores_background_changes_and_box_jitter():
+    det = FakeDetector([Box(100, 100, 710, 160)])
+    tracker = SceneTracker(det, lambda crop, v: "勇者よ")
+    tracker.update(_frame()); tracker.update(_frame())
+    det.boxes = [Box(102, 99, 712, 161)]  # detector jitter
+    assert tracker.update(_frame(bg=45)) is None
+    assert tracker.update(_frame(bg=45)) is None
+    assert tracker.ocr_calls == 1
+
+
+def test_tracker_rereads_when_text_changes():
+    texts = iter(["一行目", "二行目"])
+    tracker = SceneTracker(FakeDetector([Box(100, 100, 710, 160)]), lambda crop, v: next(texts))
+    tracker.update(_frame()); tracker.update(_frame())
+    new = _frame(text_color=0)  # same box, different glyph pixels: re-read right away
+    assert tracker.update(new).text_signature == ("二行目",)
+
+
+def test_iou():
+    assert iou(Box(0, 0, 10, 10), Box(0, 0, 10, 10)) == 1.0
+    assert iou(Box(0, 0, 10, 10), Box(20, 20, 30, 30)) == 0.0

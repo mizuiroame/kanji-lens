@@ -108,3 +108,68 @@ def sentence_html(analysis: SentenceAnalysis, details: list[WordDetail] | None =
         parts.append(_breakdown(details))
     parts.append(f'<p style="color:{theme.PAPER_DIM};">SENTENCE LEVEL</p><table>{"".join(rows)}</table>')
     return "".join(parts)
+
+
+HOVER_SENSES = 3
+
+# JMdict part-of-speech descriptions are long; the hover card needs a glance.
+_POS_SHORT = [
+    ("noun or participle which takes the aux. verb suru", "suru verb"),
+    ("noun (common)", "noun"),
+    ("adverb taking the 'to' particle", "to-adverb"),
+    ("adjectival nouns or quasi-adjectives", "na-adjective"),
+    ("adjective (keiyoushi)", "i-adjective"),
+    ("Ichidan verb", "ichidan verb"),
+    ("Godan verb", "godan verb"),
+    ("transitive verb", "transitive"),
+    ("intransitive verb", "intransitive"),
+    ("nouns which may take the genitive case particle 'no'", "no-adjective"),
+    ("expressions (phrases, clauses, etc.)", "expression"),
+    ("pre-noun adjectival", "pre-noun"),
+    ("suffix", "suffix"),
+    ("prefix", "prefix"),
+    ("adverb (fukushi)", "adverb"),
+    ("pronoun", "pronoun"),
+    ("conjunction", "conjunction"),
+    ("interjection", "interjection"),
+    ("counter", "counter"),
+]
+
+
+def short_pos(pos: tuple[str, ...], limit: int = 3) -> list[str]:
+    out: list[str] = []
+    for full in pos:
+        label = next((short for prefix, short in _POS_SHORT if full.startswith(prefix)), full.split(" (")[0])
+        if label not in out:
+            out.append(label)
+    return out[:limit]
+
+
+def hover_html(detail: WordDetail, known_word: bool) -> str:
+    """Compact card header + definitions for the hover popup."""
+    word = detail.word
+    badge = _badge(detail.jlpt)
+    known = f'&nbsp;&nbsp;<span style="color:{theme.PAPER_DIM};">✓ known</span>' if known_word else ""
+    parts = [
+        f'<span style="font-size:22pt;">{escape(word.lemma)}</span>&nbsp;&nbsp;'
+        f'<span style="font-size:13pt; color:{theme.RUBY};">{escape(word.lemma_reading)}</span>',
+        f'<div style="margin-top:2px;">{badge}{known}</div>',
+    ]
+    if word.surface != word.lemma or detail.grammar:
+        bits = []
+        if word.surface != word.lemma:
+            bits.append(f"as written: {escape(word.surface)}")
+        if detail.grammar:
+            bits.append(f'<span style="color:{theme.RUBY};">{escape(" · ".join(detail.grammar))}</span>')
+        parts.append(f'<div style="color:{theme.PAPER_DIM}; margin-top:4px;">{"<br>".join(bits)}</div>')
+    if detail.entries:
+        senses = detail.entries[0].senses[:HOVER_SENSES]
+        items = "".join(
+            f'<li><span style="color:{theme.PAPER_DIM}; font-size:8.5pt;">{escape(" · ".join(short_pos(s.pos)))}</span>'
+            f'{"<br>" if s.pos else ""}{escape("; ".join(s.glosses[:4]))}</li>'
+            for s in senses
+        )
+        parts.append(f'<ol style="margin:6px 0 0 -18px;">{items}</ol>')
+    else:
+        parts.append(f'<p style="color:{theme.PAPER_DIM};">No dictionary entry found.</p>')
+    return "".join(parts)

@@ -1,0 +1,243 @@
+"""Hover mode: read text where it is on the game and explain whatever the mouse is over.
+
+Two timers drive it:
+* scan (~2/s): grab the target, detect + OCR changed lines in the background
+  (SceneTracker), keep the latest Scene with its screen mapping;
+* cursor (~20/s): map the mouse into the Scene, find the word under it and
+  show the card + underline. Pure lookups, no OCR, so it feels instant.
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QObject, QPoint, QRect, QTimer, Signal
+from PySide6.QtGui import QCursor
+
+from .. import translate
+from ..annotate import AnnotatedWord, word_at, word_spans
+from ..scene.detect import TextDetector
+from ..scene.layout import Paragraph, Scene, sentence_span
+from ..scene.tracker import SceneTracker
+from . import detail_html
+from .hover_popup import HoverCard, WordHighlight
+from .targets import Target
+
+if TYPE_CHECKING:
+    from .main_window import MainWindow
+
+log = logging.getLogger(__name__)
+
+SCAN_INTERVAL_MS = 500
+CURSOR_INTERVAL_MS = 50
+HIDE_GRACE_MS = 350
+TRANSLATION_CACHE = 200
+
+
+@dataclass(frozen=True)
+class _Frame:
+    scene: Scene
+    rect: QRect  # global logical rect the frame was grabbed from
+    scale: float  # image pixels per logical pixel
+
+
+@dataclass(frozen=True)
+class _Hovered:
+    paragraph_text: str
+    start: int
+    end: int
+
+
+class HoverSession(QObject):
+    stateChanged = Signal(bool)
+
+    def __init__(self, window: "MainWindow", detector: TextDetector | None = None) -> None:
+        super().__init__(window)
+        self.window = window
+        self.detector = detector or TextDetector()
+        self.tracker = SceneTracker(self.detector, window.ctx.ocr.read_line)
+        self.target: Target | None = None
+        self.card = HoverCard()
+        self.highlight = WordHighlight()
+        self._frame: _Frame | None = None
+        self._busy = False
+        self._hovered: _Hovered | None = None
+        self._hovered_lemma: str | None = None
+        self._annotated: dict[str, list[AnnotatedWord]] = {}
+        self._translations: dict[str, str] = {}
+        self._translation_missing = False
+        self._scan = QTimer(self, interval=SCAN_INTERVAL_MS, timeout=self.scan)
+        self._cursor = QTimer(self, interval=CURSOR_INTERVAL_MS, timeout=self.track_cursor)
+        self._hide = QTimer(self, singleShot=True, interval=HIDE_GRACE_MS, timeout=self._hide_card)
+
+    @property
+    def active(self) -> bool:
+        return self.target is not None
+
+    # --- lifecycle -------------------------------------------------------------
+    def start(self, target: Target) -> None:
+        self.stop()
+        self.target = target
+        self.tracker.reset()
+        self._scan.start()
+        self._cursor.start()
+        self.window.status(f"Hover mode on: {target.label[:60]} — point at Japanese text", 6000)
+        self.stateChanged.emit(True)
+        self.scan()
+
+    def stop(self) -> None:
+        was_active = self.target is not None
+        self._scan.stop()
+        self._cursor.stop()
+        self.target = None
+        self._frame = None
+        self._hide_card()
+        if was_active:
+            self.stateChanged.emit(False)
+
+    # --- scanning --------------------------------------------------------------
+    def _can_capture_now(self) -> bool:
+        # Without capture exclusion (X11) our card would end up in the frame.
+        return sys.platform == "win32" or not self.card.isVisible()
+
+    def scan(self) -> None:
+        if self.target is None or self._busy or not self._can_capture_now():
+            return
+        rect = self.target.rect()
+        if rect is None or rect.width() < 8 or rect.height() < 8:
+            return  # minimised or closed; keep trying quietly
+        image = self.target.grab(rect)
+        if image is None:
+            return
+        scale = image.width / max(rect.width(), 1)
+        self._busy = True
+        self.window.background.run(lambda: self.tracker.update(image), lambda scene: self._on_scene(scene, rect, scale), self._on_scan_error)
+
+    def _on_scene(self, scene: Scene | None, rect: QRect, scale: float) -> None:
+        self._busy = False
+        if scene is None:
+            if self._frame is not None:  # same text; just follow the window if it moved
+                self._frame = _Frame(self._frame.scene, rect, scale)
+            return
+        self._frame = _Frame(scene, rect, scale)
+        self._annotated.clear()
+        self._hovered = None
+        lines = len(scene.lines)
+        self.window.status(f"Hover: {lines} text line{'s' * (lines != 1)} found", 3000)
+
+    def _on_scan_error(self, message: str) -> None:
+        self._busy = False
+        self.window.status(f"Hover scan failed: {message}")
+
+    # --- cursor ------------------------------------------------------------------
+    def _words(self, paragraph: Paragraph) -> list[AnnotatedWord]:
+        text = paragraph.text
+        if text not in self._annotated:
+            self._annotated[text] = self.window.ctx.reader.annotate(text)
+        return self._annotated[text]
+
+    def track_cursor(self) -> None:
+        frame = self._frame
+        pos = QCursor.pos()
+        if frame is None or not frame.rect.contains(pos) or self.target is None or not self.target.under_cursor():
+            self._schedule_hide()
+            return
+        x = (pos.x() - frame.rect.x()) * frame.scale
+        y = (pos.y() - frame.rect.y()) * frame.scale
+        hit = frame.scene.hit(x, y)
+        if hit is None:
+            self._schedule_hide()
+            return
+        words = self._words(hit.paragraph)
+        spans = word_spans(hit.paragraph.text, words)
+        index = word_at(spans, hit.offset)
+        if index is None or not words[index].word.is_content:
+            self._schedule_hide()
+            return
+        self._hide.stop()
+        start, end = spans[index]
+        hovered = _Hovered(hit.paragraph.text, start, end)
+        if hovered != self._hovered:
+            self._hovered = hovered
+            self._show(frame, hit.paragraph, words, spans, index, pos)
+        else:
+            self.card.show_near(pos)
+
+    def _show(self, frame: _Frame, paragraph: Paragraph, words, spans, index: int, pos: QPoint) -> None:
+        word = words[index].word
+        self._hovered_lemma = word.lemma
+        detail = self.window.ctx.reader.detail(word)
+        known = self.window.ctx.known.is_word_known(word.lemma)
+        s0, s1 = sentence_span(paragraph.text, spans[index][0])
+        sentence_idx = [i for i, (a, b) in enumerate(spans) if a >= s0 and b <= s1]
+        sentence_words = [words[i] for i in sentence_idx]
+        highlight = sentence_idx.index(index) if index in sentence_idx else None
+        sentence = paragraph.text[s0:s1]
+        self.card.show_word(
+            detail_html.hover_html(detail, known),
+            sentence_words,
+            highlight,
+            self._translation_text(sentence),
+            "Ctrl+Alt+K mark known · Ctrl+Alt+H hover off",
+        )
+        self.card.show_near(pos)
+        boxes = paragraph.span_boxes(*spans[index])
+        self.highlight.show_rects([self._to_global(frame, b) for b in boxes])
+
+    @staticmethod
+    def _to_global(frame: _Frame, box) -> QRect:
+        s = frame.scale
+        return QRect(
+            frame.rect.x() + round(box.x0 / s), frame.rect.y() + round(box.y0 / s),
+            round(box.width / s), round(box.height / s),
+        )
+
+    def _schedule_hide(self) -> None:
+        if self.card.isVisible() and not self._hide.isActive():
+            self._hide.start()
+
+    def _hide_card(self) -> None:
+        self._hovered = None
+        self.card.hide()
+        self.highlight.hide()
+
+    # --- translation & known words ---------------------------------------------------
+    def _translation_text(self, sentence: str) -> str:
+        if sentence in self._translations:
+            return self._translations[sentence]
+        if self._translation_missing:
+            return ""
+        self.window.background.run(
+            lambda: translate.translate(sentence),
+            lambda text: self._on_translation(sentence, text),
+            self._on_translation_error,
+        )
+        return "translating…"
+
+    def _on_translation(self, sentence: str, text: str) -> None:
+        self._translations[sentence] = text
+        if len(self._translations) > TRANSLATION_CACHE:
+            self._translations.pop(next(iter(self._translations)))
+        if self._hovered is not None and self.card.isVisible():
+            self.card.set_translation(text)
+
+    def _on_translation_error(self, message: str) -> None:
+        self._translation_missing = True  # don't retry on every hover
+        self.card.set_translation("")
+        log.info("translation unavailable: %s", message)
+
+    def toggle_known_hovered(self) -> None:
+        lemma = self._hovered_lemma
+        if lemma is None or not self.card.isVisible():
+            return
+        known = self.window.ctx.known
+        (known.remove_word if known.is_word_known(lemma) else known.add_word)(lemma)
+        self.refresh_known()
+
+    def refresh_known(self) -> None:
+        self._annotated.clear()
+        self._hovered = None  # forces the card to re-render on the next cursor tick
+        self.track_cursor()

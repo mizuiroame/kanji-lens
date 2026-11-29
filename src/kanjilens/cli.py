@@ -2,7 +2,8 @@
 
 kanjilens                    open the reader
 kanjilens capture            capture now (signals a running instance; bind this to a hotkey)
-kanjilens live               toggle live mode: continuous OCR + furigana overlay over the game
+kanjilens hover              pick the game window, then point at text for readings/meanings/translation
+kanjilens live               toggle the live panel: continuous OCR of a text box with furigana
 kanjilens setup              download dictionary + JLPT data and build the database
 kanjilens read "日本語"       print furigana / levels in the terminal
 kanjilens ocr image.png      OCR an image and print the annotated text
@@ -114,7 +115,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("gui", help="open the reader (default)")
     sub.add_parser("capture", help="capture the screen now (use with a hotkey)")
-    sub.add_parser("live", help="toggle live overlay mode (use with a hotkey)")
+    sub.add_parser("live", help="toggle the live furigana panel (use with a hotkey)")
+    sub.add_parser("hover", help="hover mode: point at text in the game window")
     setup = sub.add_parser("setup", help="download and build the dictionary")
     setup.add_argument("--force", action="store_true", help="re-download sources")
     setup.add_argument("--jmdict", help="use a local JMdict_e(.gz) file instead of downloading")
@@ -146,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_known(args)
     from .ui.app import run
 
-    return run(args.command if args.command in {"capture", "live"} else None)
+    return run(args.command if args.command in {"capture", "live", "hover"} else None)
 
 
 if __name__ == "__main__":

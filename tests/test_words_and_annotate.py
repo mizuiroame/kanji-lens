@@ -63,3 +63,16 @@ def test_ruby_html_escapes(tokenizer, known):
     html = to_ruby_html(words)
     assert "<ruby>映画<rt>えいが</rt></ruby>" in html
     assert "&lt;" in html
+
+
+def test_word_spans_skip_full_width_spaces(tokenizer, known):
+    from kanjilens.annotate import word_at, word_spans
+
+    text = "『明神村　綾城』のメモ"
+    words = [annotate_word(w, known) for w in group(tokenizer.tokenize(text))]
+    spans = word_spans(text, words)
+    assert all(text[a:b] == aw.word.surface for (a, b), aw in zip(spans, words, strict=True))
+    memo = word_at(spans, text.index("メモ"))
+    assert words[memo].word.surface == "メモ"
+    space = word_at(spans, 4)  # the full-width space: no token, or a non-content one
+    assert space is None or not words[space].word.is_content

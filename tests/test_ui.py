@@ -183,3 +183,11 @@ def test_ipc_roundtrip_from_another_process(qapp, monkeypatch):
     assert received == ["capture"]
     with pytest.raises(ValueError):
         ipc.send("rm -rf")
+
+
+def test_short_pos_labels():
+    from kanjilens.ui.detail_html import short_pos
+
+    assert short_pos(("noun (common) (futsuumeishi)", "noun or participle which takes the aux. verb suru")) == ["noun", "suru verb"]
+    assert short_pos(("Godan verb with 'su' ending", "transitive verb")) == ["godan verb", "transitive"]
+    assert short_pos(("something exotic (rare)",)) == ["something exotic"]

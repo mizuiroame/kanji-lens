@@ -73,3 +73,25 @@ def to_bracket_text(words: list[AnnotatedWord]) -> str:
     return "".join(
         f"{seg.text}[{seg.ruby}]" if seg.ruby else seg.text for aw in words for seg in aw.segments
     )
+
+
+def word_spans(text: str, words: list[AnnotatedWord]) -> list[tuple[int, int]]:
+    """[start, end) of each word in ``text``.
+
+    The tokenizer drops whitespace (incl. full-width spaces), so surfaces are
+    located sequentially instead of assuming they concatenate back to ``text``.
+    """
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    for aw in words:
+        surface = aw.word.surface
+        found = text.find(surface, pos)
+        start = found if found >= 0 else pos
+        end = start + len(surface)
+        spans.append((start, end))
+        pos = end
+    return spans
+
+
+def word_at(spans: list[tuple[int, int]], offset: int) -> int | None:
+    return next((i for i, (a, b) in enumerate(spans) if a <= offset < b), None)

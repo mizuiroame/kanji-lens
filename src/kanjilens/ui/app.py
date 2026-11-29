@@ -46,9 +46,14 @@ def run(initial_command: str | None = None) -> int:
         log.warning("IPC server unavailable; `kanjilens capture` won't reach this window")
 
     settings = window.ctx.settings
-    hotkeys = GlobalHotkeys({settings.hotkey: window.hotkeyPressed.emit, settings.live_hotkey: window.liveHotkeyPressed.emit})
+    hotkeys = GlobalHotkeys({
+        settings.hotkey: window.hotkeyPressed.emit,
+        settings.live_hotkey: window.liveHotkeyPressed.emit,
+        settings.hover_hotkey: window.hoverHotkeyPressed.emit,
+        settings.known_hotkey: window.knownHotkeyPressed.emit,
+    })
     if hotkeys.start():
-        window.status(f"Hotkeys: capture {settings.hotkey} · live {settings.live_hotkey}", 6000)
+        window.status(f"Hotkeys: hover {settings.hover_hotkey} · capture {settings.hotkey} · live panel {settings.live_hotkey}", 6000)
     app.aboutToQuit.connect(hotkeys.stop)
     app.aboutToQuit.connect(lambda: _shutdown(window))
 
@@ -64,6 +69,7 @@ SHUTDOWN_WAIT_MS = 5000
 def _shutdown(window: MainWindow) -> None:
     """Let in-flight OCR/translation finish (bounded), then close the databases."""
     window.live.stop()
+    window.hover.stop()
     window.background.wait(SHUTDOWN_WAIT_MS)
     window.ctx.known.close()
     window.ctx.reader.close()
@@ -74,6 +80,8 @@ def _dispatch(window: MainWindow, command: str) -> None:
         window.start_capture()
     elif command == "live":
         window.live.toggle()
+    elif command == "hover":
+        window.toggle_hover()
     else:
         window.showNormal()
         window.raise_()

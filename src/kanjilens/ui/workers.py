@@ -26,9 +26,16 @@ class _Job(QRunnable):
             result = self.fn()
         except Exception as exc:  # surfaced to the UI as a status message
             log.exception("background job failed")
-            self.signals.failed.emit(str(exc) or exc.__class__.__name__)
+            self._emit(self.signals.failed, str(exc) or exc.__class__.__name__)
         else:
-            self.signals.done.emit(result)
+            self._emit(self.signals.done, result)
+
+    @staticmethod
+    def _emit(signal, value) -> None:
+        try:
+            signal.emit(value)
+        except RuntimeError:
+            pass  # the app is shutting down and the receiver is gone
 
 
 class Background:

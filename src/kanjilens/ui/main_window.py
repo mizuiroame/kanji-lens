@@ -37,7 +37,10 @@ from ..text.chars import is_japanese, kanji_in
 from . import detail_html
 from .image_canvas import ImageCanvas, crop
 from .known_dialog import KnownDialog
+from .hover_session import HoverSession
 from .live_session import LiveSession
+from .targets import RegionTarget, WindowTarget
+from .window_picker import AREA_CHOICE, WindowPicker
 from .region_overlay import RegionOverlay
 from .ruby_view import RubyView
 from .workers import Background
@@ -60,6 +63,8 @@ class AppContext:
 class MainWindow(QMainWindow):
     hotkeyPressed = Signal()  # emitted from the hotkey thread; queued onto the UI thread
     liveHotkeyPressed = Signal()
+    hoverHotkeyPressed = Signal()
+    knownHotkeyPressed = Signal()
     analysisChanged = Signal()
 
     def __init__(self, ctx: AppContext) -> None:
@@ -78,6 +83,10 @@ class MainWindow(QMainWindow):
         self.hotkeyPressed.connect(self.start_capture, Qt.ConnectionType.QueuedConnection)
         self.live = LiveSession(self)
         self.liveHotkeyPressed.connect(self.live.toggle, Qt.ConnectionType.QueuedConnection)
+        self.hover = HoverSession(self)
+        self.hover.stateChanged.connect(self._on_hover_state)
+        self.hoverHotkeyPressed.connect(self.toggle_hover, Qt.ConnectionType.QueuedConnection)
+        self.knownHotkeyPressed.connect(self.hover.toggle_known_hovered, Qt.ConnectionType.QueuedConnection)
         self._watch_timer = QTimer(self, interval=WATCH_INTERVAL_MS, timeout=self._poll_screenshots)
         self._set_watching(ctx.settings.watch_screenshots)
         if not ctx.reader.has_dictionary:
@@ -91,9 +100,11 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         bar = QToolBar("Main", movable=False)
         self.addToolBar(bar)
-        live = self._action(bar, "Live", lambda: self.live.toggle(), "Ctrl+L",
-                            "Watch a text area continuously and show furigana in a floating overlay (Ctrl+Alt+L anywhere)")
-        bar.widgetForAction(live).setObjectName("primary")
+        self.hover_action = self._action(bar, "Hover", self.toggle_hover, "Ctrl+H",
+                                         "Pick the game window, then point at Japanese text for readings, meanings and translation (Ctrl+Alt+H anywhere)")
+        bar.widgetForAction(self.hover_action).setObjectName("primary")
+        self._action(bar, "Live panel", lambda: self.live.toggle(), "Ctrl+L",
+                     "Watch a text box continuously and show it with furigana in a floating panel (Ctrl+Alt+L anywhere)")
         self._action(bar, "Capture", self.start_capture, "Ctrl+Shift+C", "Grab the screen once and select text (hides this window first)")
         self._action(bar, "Open image", self.open_image, "Ctrl+O")
         self._action(bar, "Paste", self.paste, "Ctrl+V", "Paste an image or Japanese text")
@@ -193,6 +204,30 @@ class MainWindow(QMainWindow):
     # --- getting text in -------------------------------------------------
     def start_capture(self) -> None:
         self.select_screen_region(None)
+
+    # --- hover mode --------------------------------------------------------------
+    def toggle_hover(self) -> None:
+        if self.hover.active:
+            self.hover.stop()
+            return
+        picker = WindowPicker(self.ctx.settings.hover_window_title, self)
+        if picker.exec() != WindowPicker.DialogCode.Accepted or picker.choice is None:
+            return
+        if picker.choice == AREA_CHOICE:
+            self.select_screen_region(self._on_hover_area)
+            return
+        info = picker.choice
+        self.update_settings(hover_window_title=info.title)
+        self.hover.start(WindowTarget(info.handle, info.title))
+        self.showMinimized()
+
+    def _on_hover_area(self, image, region: Region, target_screen) -> None:
+        logical = screen.image_region_to_logical(region, image.width, target_screen.geometry().width())
+        self.hover.start(RegionTarget(target_screen.name(), logical))
+        self.showMinimized()
+
+    def _on_hover_state(self, active: bool) -> None:
+        self.hover_action.setText("Hover ■" if active else "Hover")
 
     def select_screen_region(self, callback) -> None:
         """Freeze the screen and let the user drag a box.
@@ -388,6 +423,7 @@ class MainWindow(QMainWindow):
             self.ruby.select(selected)
             self._render_sentence()
             self.analysisChanged.emit()
+            self.hover.refresh_known()
             if selected is not None:
                 self.show_word(selected)
 
@@ -492,4 +528,5 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802
         self._watch_timer.stop()
         self.live.stop()
+        self.hover.stop()
         super().closeEvent(event)

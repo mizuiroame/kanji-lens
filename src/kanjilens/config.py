@@ -41,6 +41,10 @@ class Settings:
     overlay_pos: tuple[int, int] | None = None  # global logical position of the overlay
     overlay_font_size: int = 24
     live_hotkey: str = "<ctrl>+<alt>+l"
+    # Hover mode: read text in place on a game window and explain what the mouse is over.
+    hover_window_title: str = ""
+    hover_hotkey: str = "<ctrl>+<alt>+h"
+    known_hotkey: str = "<ctrl>+<alt>+k"
 
     def with_changes(self, **changes) -> "Settings":
         return replace(self, **changes)

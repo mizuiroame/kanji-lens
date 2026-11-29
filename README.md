@@ -51,9 +51,29 @@ kanjilens
 
 ## Using it with games
 
-### Live mode (continuous)
+### Hover mode: point at text in the game (recommended)
 
-1. Press **Live** (or **Ctrl+Alt+L** from inside the game).
+1. Press **Hover** (or **Ctrl+Alt+H** from anywhere) and pick the game's window from the list (or "Select a screen area instead").
+2. Play normally. About twice a second KanjiLens finds every text line in the window and reads new or changed lines.
+3. **Point the mouse at any Japanese word.** It's underlined in place and a card shows:
+   - the word with its reading, JLPT level and short meanings,
+   - grammar of the inflected form (〜ている, 〜られる…),
+   - the **whole sentence with furigana** (the word highlighted), even across line breaks,
+   - an offline machine **translation** of the sentence.
+4. **Ctrl+Alt+K** marks the word under the mouse as known (or unknown again).
+
+The card and underline never take clicks or focus, so the game keeps every input. How it copes with real games:
+
+- **Busy backgrounds and the game's own furigana**: a text detector (PP-OCRv3 DB) finds the line boxes and small furigana lines above them are discarded. Long lines are cut into chunks at the gaps between characters before OCR, which manga-ocr needs to stay accurate (measured: 3/8 lines correct uncut, 7/8 cut, on a real game frame).
+- **No random resets**: lines are cached by position and content. Background animation doesn't trigger new reads, and the card only changes when the text does.
+- **Covered windows (Windows)**: the window's own content is captured (PrintWindow), so it works even with other windows overlapping. Cards only appear when the mouse is really over the game.
+- Menus and Latin-only text (emulator menu bars, HUD numbers) are ignored.
+
+### Live panel
+
+An alternative for games with a fixed dialogue box: a floating panel that re-renders the box's text with furigana.
+
+1. Press **Live panel** (or **Ctrl+Alt+L** from inside the game).
 2. The first time, the screen freezes: drag a box around the game's **dialogue box** (just inside its frame).
 3. A translucent panel appears above the box. Every time the text changes and finishes typing out, it's OCR'd and shown with furigana and JLPT colours. Nothing to press.
 
@@ -86,7 +106,9 @@ The panel never steals keyboard focus from the game. Click a word to get a dicti
 | Mark word known / unknown | right-click → *I know …* | **K** |
 | Mark a single kanji known | right-click → *I know kanji 食* | — |
 | Toggle furigana / JLPT colours | toolbar | **F** / **J** |
-| Live mode on/off | **Live** button | **Ctrl+L** (window) / **Ctrl+Alt+L** (global) |
+| Hover mode on/off | **Hover** button | **Ctrl+H** (window) / **Ctrl+Alt+H** (global) |
+| Mark word under mouse known | — | **Ctrl+Alt+K** (global, hover mode) |
+| Live panel on/off | **Live panel** button | **Ctrl+L** (window) / **Ctrl+Alt+L** (global) |
 | Text size | A− / A+ | Ctrl− / Ctrl= |
 | Fix OCR mistakes | edit the text box, **Ctrl+Enter** | |
 
@@ -105,7 +127,8 @@ kanjilens known add 食べる 日 本
 kanjilens read "今日はいい天気ですね"     # furigana + levels + definitions in the terminal
 kanjilens ocr screenshot.png              # OCR an image file
 kanjilens capture                         # trigger capture in the running app
-kanjilens live                            # toggle live mode (bind to a Steam Input / KDE shortcut)
+kanjilens hover                           # toggle hover mode (bind to a Steam Input / KDE shortcut)
+kanjilens live                            # toggle the live panel
 ```
 
 ## How it works
@@ -130,7 +153,8 @@ Settings not in the UI (`settings.json`): `hotkey` / `live_hotkey` (pynput synta
 - Offline translation is machine translation of modest quality. Use the word-by-word breakdown to really understand a sentence.
 - Global hotkeys don't work on Wayland (by design). Use the `kanjilens capture` command with a system shortcut.
 - In Steam Deck Game Mode, third-party windows can't capture or overlay the game. Live mode works in Desktop Mode; in Game Mode use the screenshot workflow.
-- Live mode needs the text box to stay in the same place. Games that move dialogue around (speech bubbles) work better with one-off captures.
+- Hover mode: a line made of a single character can be missed by the detector. Readings come from the dictionary, so names with special readings (e.g. 海上 read うなかみ in a story) show the common reading (かいじょう). Window tracking on Linux needs X11 + `xdotool`.
+- Live panel needs the text box to stay in the same place. Games that move dialogue around (speech bubbles) work better with one-off captures.
 
 ## Development
 
@@ -145,4 +169,4 @@ KanjiLens code: MIT (see `LICENSE`). Downloaded at setup time, not redistributed
 
 - **JMdict**: © Electronic Dictionary Research and Development Group, [CC BY-SA 4.0](https://www.edrdg.org/edrdg/licence.html)
 - **JLPT lists**: [open-anki-jlpt-decks](https://github.com/jamsinclair/open-anki-jlpt-decks) (MIT), based on Jonathan Waller's lists at [tanos.co.uk](http://www.tanos.co.uk/jlpt/) (CC BY)
-- **manga-ocr**: Maciej Budyś (Apache-2.0); **UniDic-lite** (BSD); **fugashi** (MIT); **Argos Translate** (MIT); **PySide6/Qt** (LGPLv3)
+- **manga-ocr**: Maciej Budyś (Apache-2.0); **RapidOCR / PP-OCRv3 text detector** (Apache-2.0); **UniDic-lite** (BSD); **fugashi** (MIT); **Argos Translate** (MIT); **PySide6/Qt** (LGPLv3)

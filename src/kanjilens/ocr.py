@@ -56,5 +56,16 @@ class OcrEngine:
             return ""
         model = self._ensure_model()
         pieces = split_lines(image) or [image]
+        return self._recognize(model, pieces)
+
+    def read_line(self, crop: Image.Image, vertical: bool = False) -> str:
+        """Read one detected line (see scene.lines for why it's chunked)."""
+        if crop.width < 4 or crop.height < 4:
+            return ""
+        from .scene.lines import line_pieces
+
+        return self._recognize(self._ensure_model(), line_pieces(crop, vertical))
+
+    def _recognize(self, model, pieces: list[Image.Image]) -> str:
         with self._infer_lock:  # one MangaOcr instance: never run two inferences at once
             return "".join(_WHITESPACE.sub("", model(piece.convert("RGB"))) for piece in pieces)
