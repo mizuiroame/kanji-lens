@@ -415,6 +415,11 @@ class MainWindow(QMainWindow):
         details = [self.ctx.reader.detail(aw.word) for aw in self._analysis.content_words]
         self.sentence_view.setHtml(detail_html.sentence_html(self._analysis, details))
 
+    def known_changed(self) -> None:
+        """Known words/kanji changed (from any view): refresh the reader AND the hover card."""
+        self._reannotate()
+        self.hover.refresh_known()
+
     def _reannotate(self) -> None:
         if self._analysis is not None:
             selected = self.ruby.selected_index()
@@ -423,7 +428,6 @@ class MainWindow(QMainWindow):
             self.ruby.select(selected)
             self._render_sentence()
             self.analysisChanged.emit()
-            self.hover.refresh_known()
             if selected is not None:
                 self.show_word(selected)
 
@@ -450,14 +454,14 @@ class MainWindow(QMainWindow):
         else:
             self.ctx.known.add_word(word.lemma)
             self.status(f"{word.lemma}: marked known", 3000)
-        self._reannotate()
+        self.known_changed()
 
     def _toggle_kanji(self, kanji: str) -> None:
         if self.ctx.known.is_kanji_known(kanji):
             self.ctx.known.remove_kanji(kanji)
         else:
             self.ctx.known.add_kanji(kanji)
-        self._reannotate()
+        self.known_changed()
 
     def word_menu(self, index: int, pos: QPoint) -> None:
         if self._analysis is None:
@@ -499,7 +503,7 @@ class MainWindow(QMainWindow):
     # --- view options ------------------------------------------------------
     def open_known(self) -> None:
         dialog = KnownDialog(self.ctx.known, self)
-        dialog.changed.connect(self._reannotate)
+        dialog.changed.connect(self.known_changed)
         dialog.exec()
 
     def _toggle_ruby(self, enabled: bool) -> None:

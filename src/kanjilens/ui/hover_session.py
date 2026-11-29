@@ -79,6 +79,7 @@ class HoverSession(QObject):
         self._flash = ""
         self._flash_until = 0.0
         self._hovered_at = 0.0
+        self._last_shown = None
         self._translation_missing = False
         self._scan = QTimer(self, interval=SCAN_INTERVAL_MS, timeout=self.scan)
         self._cursor = QTimer(self, interval=CURSOR_INTERVAL_MS, timeout=self.track_cursor)
@@ -105,6 +106,7 @@ class HoverSession(QObject):
         self._cursor.stop()
         self.target = None
         self._frame = None
+        self._last_shown = None
         self._hide_card()
         if was_active:
             self.stateChanged.emit(False)
@@ -184,6 +186,7 @@ class HoverSession(QObject):
         word = words[index].word
         self._hovered_lemma = word.lemma
         self._hovered_at = time.monotonic()
+        self._last_shown = (paragraph, spans[index][0], pos)
         detail = self.window.ctx.reader.detail(word)
         known = self.window.ctx.known.is_word_known(word.lemma)
         s0, s1 = sentence_span(paragraph.text, spans[index][0])
@@ -264,7 +267,7 @@ class HoverSession(QObject):
 
     def toggle_known_hovered(self) -> None:
         lemma = self._hovered_lemma
-        recent = time.monotonic() - self._hovered_at < RECENT_HOVER_SECONDS
+        recent = self._recently_hovered()
         log.info("known hotkey: lemma=%s card_visible=%s recent=%s", lemma, self.card.isVisible(), recent)
         # Pressing the chord can briefly hide the card (focus/menu changes in the
         # game), so a word hovered a moment ago still counts.
@@ -278,9 +281,30 @@ class HoverSession(QObject):
             known.add_word(lemma)
             self._flash = f'<span style="color:{theme.JLPT_COLORS[5]};">✓ {lemma} marked as known</span>'
         self._flash_until = time.monotonic() + FLASH_SECONDS
-        self.refresh_known()
+        self.window.known_changed()  # main reader + this card
 
     def refresh_known(self) -> None:
+        """Known words changed: redraw the card for the SAME word right away.
+
+        Re-resolving the mouse can fail at that instant (the game reacting to
+        Alt, a scan landing, the cursor a pixel off the text), which left the
+        card unchanged and made Ctrl+Alt+K look like it did nothing.
+        """
         self._annotated.clear()
-        self._hovered = None  # forces the card to re-render on the next cursor tick
-        self.track_cursor()
+        last = self._last_shown
+        if last is None or self._frame is None or not (self.card.isVisible() or self._recently_hovered()):
+            self._hovered = None
+            return
+        paragraph, start, pos = last
+        words = self._words(paragraph)
+        spans = word_spans(paragraph.text, words)
+        index = word_at(spans, start)
+        if index is None:
+            self._hovered = None
+            return
+        self._hide.stop()
+        self._hovered = _Hovered(paragraph.text, *spans[index])
+        self._show(self._frame, paragraph, words, spans, index, pos)
+
+    def _recently_hovered(self) -> bool:
+        return time.monotonic() - self._hovered_at < RECENT_HOVER_SECONDS

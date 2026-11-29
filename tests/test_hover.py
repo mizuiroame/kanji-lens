@@ -271,3 +271,44 @@ def test_hover_follows_text_that_moved_without_changing(window, monkeypatch):
     monkeypatch.setattr("kanjilens.ui.hover_session.QCursor.pos", staticmethod(lambda: pos))
     window.hover.track_cursor()
     assert window.hover.card.isVisible() and "行く" in window.hover.card.header.text()
+
+
+def test_known_toggle_redraws_even_if_mouse_cannot_be_resolved(window, monkeypatch):
+    target = FakeTarget()
+    window.hover.start(target)
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    target.covered = True  # at the instant of the keypress the mouse check fails
+    window.hover.toggle_known_hovered()
+    header = window.hover.card.header.text()
+    assert window.hover.card.isVisible()
+    assert "marked as known" in header and "✓ KNOWN" in header
+
+
+def test_known_toggle_reshows_a_card_that_just_hid(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    window.hover._hide_card()  # hid a moment before the keypress
+    window.hover.toggle_known_hovered()
+    assert window.hover.card.isVisible() and "marked as known" in window.hover.card.header.text()
+
+
+def test_known_toggle_from_hover_updates_main_reader(window, monkeypatch):
+    window.show_text(TEXT)  # the main reader shows the same sentence
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    window.hover.toggle_known_hovered()
+    main_word = next(aw for aw in window.current_analysis().words if aw.word.lemma == "行く")
+    assert main_word.known
+    assert all(seg.ruby is None for seg in main_word.segments)
+
+
+def test_known_toggle_in_main_reader_updates_hover_card(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    window.ctx.known.add_word("行く")
+    window.known_changed()  # e.g. from the Known words dialog
+    assert "✓ KNOWN" in window.hover.card.header.text()

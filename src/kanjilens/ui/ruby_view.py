@@ -163,7 +163,9 @@ class RubyView(QWidget):
             painter.setBrush(QColor(theme.INK_RAISED))
             painter.drawRoundedRect(laid.bounds, 6, 6)
 
-        text_color = QColor(theme.PAPER_DIM if aw.known or not aw.word.is_content else theme.PAPER)
+        # Known words keep full colour (they simply lose furigana and the JLPT bar);
+        # only particles and punctuation are dimmed.
+        text_color = QColor(theme.PAPER if aw.word.is_content else theme.PAPER_DIM)
         for cell in laid.cells:
             painter.setFont(self._base_font)
             painter.setPen(text_color)
