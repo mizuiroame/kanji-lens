@@ -45,6 +45,7 @@ class Settings:
     hover_window_title: str = ""
     hover_hotkey: str = "<ctrl>+<alt>+h"
     known_hotkey: str = "<ctrl>+<alt>+k"
+    unknown_hotkey: str = "<ctrl>+<alt>+u"
 
     def with_changes(self, **changes) -> "Settings":
         return replace(self, **changes)

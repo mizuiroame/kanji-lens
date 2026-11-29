@@ -86,6 +86,7 @@ def run(initial_command: str | None = None) -> int:
         settings.live_hotkey: window.liveHotkeyPressed.emit,
         settings.hover_hotkey: window.hoverHotkeyPressed.emit,
         settings.known_hotkey: window.knownHotkeyPressed.emit,
+        settings.unknown_hotkey: window.unknownHotkeyPressed.emit,
     })
     if hotkeys.start():
         window.status(f"Hotkeys: hover {settings.hover_hotkey} · capture {settings.hotkey} · live panel {settings.live_hotkey}", 6000)

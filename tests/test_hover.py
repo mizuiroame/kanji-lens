@@ -312,3 +312,28 @@ def test_known_toggle_in_main_reader_updates_hover_card(window, monkeypatch):
     window.ctx.known.add_word("行く")
     window.known_changed()  # e.g. from the Known words dialog
     assert "✓ KNOWN" in window.hover.card.header.text()
+
+
+def test_repeated_known_presses_are_idempotent(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    for _ in range(7):  # the user mashing Ctrl+Alt+K
+        window.hover.mark_hovered(True)
+    assert window.ctx.known.is_word_known("行く")
+    header = window.hover.card.header.text()
+    assert "marked as known" in header and "furigana back on" not in header
+    window.hover.mark_hovered(False)
+    window.hover.mark_hovered(False)
+    assert not window.ctx.known.is_word_known("行く")
+    assert "furigana back on" in window.hover.card.header.text()
+
+
+def test_confirmation_banner_only_on_the_marked_word(window, monkeypatch):
+    window.hover.start(FakeTarget())
+    settle(window)
+    point_at(monkeypatch, window, TEXT.index("行"))
+    window.hover.mark_hovered(True)
+    point_at(monkeypatch, window, TEXT.index("日"))  # another word, within the banner time
+    header = window.hover.card.header.text()
+    assert "日本" in header and "marked as known" not in header and "行く" not in header

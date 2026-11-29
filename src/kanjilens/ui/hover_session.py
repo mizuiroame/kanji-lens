@@ -36,9 +36,9 @@ SCAN_INTERVAL_MS = 500
 CURSOR_INTERVAL_MS = 50
 HIDE_GRACE_MS = 350
 TRANSLATION_CACHE = 200
-FLASH_SECONDS = 2.5
+FLASH_SECONDS = 1.8
 RECENT_HOVER_SECONDS = 3.0
-FOOTER_HINT = "Ctrl+Alt+K mark word known · Ctrl+Alt+H hover off"
+FOOTER_HINT = "Ctrl+Alt+K mark known · Ctrl+Alt+U furigana back · Ctrl+Alt+H hover off"
 TRANSLATING = "translating…"
 TRANSLATION_NOT_INSTALLED = "Offline translation not installed — run: kanjilens setup --translation"
 
@@ -77,6 +77,7 @@ class HoverSession(QObject):
         self._pending_translations: set[str] = set()
         self._current_sentence = ""
         self._flash = ""
+        self._flash_lemma = ""
         self._flash_until = 0.0
         self._hovered_at = 0.0
         self._last_shown = None
@@ -195,7 +196,7 @@ class HoverSession(QObject):
         highlight = sentence_idx.index(index) if index in sentence_idx else None
         sentence = paragraph.text[s0:s1]
         self.card.show_word(
-            self._banner() + detail_html.hover_html(detail, known),
+            self._banner(word.lemma) + detail_html.hover_html(detail, known),
             sentence_words,
             highlight,
             self._translation_text(sentence),
@@ -259,29 +260,41 @@ class HoverSession(QObject):
         if self._current_sentence == sentence and self.card.isVisible():
             self.card.set_translation(text)
 
-    def _banner(self) -> str:
-        """Big confirmation at the top of the card right after Ctrl+Alt+K."""
-        if self._flash and time.monotonic() < self._flash_until:
+    def _banner(self, lemma: str) -> str:
+        """Big confirmation at the top of the card — only on the word it is about."""
+        if self._flash and lemma == self._flash_lemma and time.monotonic() < self._flash_until:
             return f'<div style="font-size:13pt; font-weight:600; margin-bottom:6px;">{self._flash}</div>'
         return ""
 
-    def toggle_known_hovered(self) -> None:
+    def mark_hovered(self, known: bool) -> None:
+        """Ctrl+Alt+K = known, Ctrl+Alt+U = not known. Idempotent on purpose:
+        a toggle flipped back and forth on repeated presses, which made the
+        card jump between two layouts ("vibrate") and left words in a random state."""
         lemma = self._hovered_lemma
         recent = self._recently_hovered()
-        log.info("known hotkey: lemma=%s card_visible=%s recent=%s", lemma, self.card.isVisible(), recent)
+        log.info("mark hotkey: known=%s lemma=%s card_visible=%s recent=%s", known, lemma, self.card.isVisible(), recent)
         # Pressing the chord can briefly hide the card (focus/menu changes in the
         # game), so a word hovered a moment ago still counts.
         if lemma is None or not (self.card.isVisible() or recent):
             return
-        known = self.window.ctx.known
-        if known.is_word_known(lemma):
-            known.remove_word(lemma)
-            self._flash = f'<span style="color:{theme.RUBY};">✗ {lemma}: furigana back on</span>'
+        store = self.window.ctx.known
+        changed = store.is_word_known(lemma) != known
+        if known:
+            store.add_word(lemma)
+            self._flash = f'<span style="color:{theme.JLPT_COLORS[5]};">✓ marked as known</span>'
         else:
-            known.add_word(lemma)
-            self._flash = f'<span style="color:{theme.JLPT_COLORS[5]};">✓ {lemma} marked as known</span>'
+            store.remove_word(lemma)
+            self._flash = f'<span style="color:{theme.RUBY};">furigana back on</span>'
+        self._flash_lemma = lemma
         self._flash_until = time.monotonic() + FLASH_SECONDS
-        self.window.known_changed()  # main reader + this card
+        if changed:
+            self.window.known_changed()  # main reader + this card
+        else:
+            self.refresh_known()  # just (re)show the confirmation, nothing else moves
+
+    def toggle_known_hovered(self) -> None:  # kept for the reader's K key semantics / tests
+        lemma = self._hovered_lemma
+        self.mark_hovered(not (lemma and self.window.ctx.known.is_word_known(lemma)))
 
     def refresh_known(self) -> None:
         """Known words changed: redraw the card for the SAME word right away.
@@ -296,6 +309,9 @@ class HoverSession(QObject):
             self._hovered = None
             return
         paragraph, start, pos = last
+        current = QCursor.pos()
+        if self._frame.rect.contains(current):
+            pos = current  # don't jump back to where the card was first opened
         words = self._words(paragraph)
         spans = word_spans(paragraph.text, words)
         index = word_at(spans, start)

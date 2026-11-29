@@ -48,7 +48,7 @@ On Linux, `scripts/install-linux.sh` does the same into `~/.local`. Window track
    - the **grammar** of the inflected form,
    - the **whole sentence with furigana**, even across line breaks, with the word highlighted,
    - a machine **translation** of the sentence.
-4. **Ctrl+Alt+K** marks the word under the mouse as known, or unknown again. The card confirms it.
+4. **Ctrl+Alt+K** marks the word under the mouse as known, so its furigana disappears. **Ctrl+Alt+U** brings the furigana back. The card confirms each one.
 
 How it copes with real games:
 
@@ -94,7 +94,7 @@ Your data lives in `%APPDATA%\kanjilens`, or `~/.local/share/kanjilens` on Linux
 - `settings.json`
 - `kanjilens.log`
 
-Hotkeys can be changed in `settings.json` (`hover_hotkey`, `known_hotkey`, `hotkey`, `live_hotkey`).
+Hotkeys can be changed in `settings.json` (`hover_hotkey`, `known_hotkey`, `unknown_hotkey`, `hotkey`, `live_hotkey`).
 
 ## Limitations
 

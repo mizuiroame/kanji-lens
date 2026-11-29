@@ -65,6 +65,7 @@ class MainWindow(QMainWindow):
     liveHotkeyPressed = Signal()
     hoverHotkeyPressed = Signal()
     knownHotkeyPressed = Signal()
+    unknownHotkeyPressed = Signal()
     analysisChanged = Signal()
 
     def __init__(self, ctx: AppContext) -> None:
@@ -86,7 +87,8 @@ class MainWindow(QMainWindow):
         self.hover = HoverSession(self)
         self.hover.stateChanged.connect(self._on_hover_state)
         self.hoverHotkeyPressed.connect(self.toggle_hover, Qt.ConnectionType.QueuedConnection)
-        self.knownHotkeyPressed.connect(self.hover.toggle_known_hovered, Qt.ConnectionType.QueuedConnection)
+        self.knownHotkeyPressed.connect(lambda: self.hover.mark_hovered(True), Qt.ConnectionType.QueuedConnection)
+        self.unknownHotkeyPressed.connect(lambda: self.hover.mark_hovered(False), Qt.ConnectionType.QueuedConnection)
         self._watch_timer = QTimer(self, interval=WATCH_INTERVAL_MS, timeout=self._poll_screenshots)
         self._set_watching(ctx.settings.watch_screenshots)
         if not ctx.reader.has_dictionary:
