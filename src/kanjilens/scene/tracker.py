@@ -125,6 +125,20 @@ def reading_sorted(lines: list[TextLine]) -> list[TextLine]:
     return sorted(lines, key=lambda line: order.get(id(line.box), 0))
 
 
+MOVE_FRACTION = 0.25  # a line moved if a corner shifted more than this * its height...
+MOVE_MIN_PX = 6  # ...and at least this many pixels (detector jitter is 1-3 px)
+
+
+def layout_moved(old: list[Box] | None, new: list[Box]) -> bool:
+    if old is None or len(old) != len(new):
+        return True
+    for a, b in zip(old, new, strict=True):
+        tolerance = max(MOVE_MIN_PX, MOVE_FRACTION * min(a.thickness, b.thickness))
+        if max(abs(a.x0 - b.x0), abs(a.y0 - b.y0), abs(a.x1 - b.x1), abs(a.y1 - b.y1)) > tolerance:
+            return True
+    return False
+
+
 def _signature(boxes: list[Box]) -> tuple:
     q = BOX_QUANT_PX
     return tuple((b.x0 // q, b.y0 // q, b.x1 // q, b.y1 // q) for b in boxes)
@@ -146,12 +160,14 @@ class SceneTracker:
         self._stable = 0
         self._cache: list[_Cached] = []
         self._last_text: tuple[str, ...] | None = None
+        self._last_boxes: list[Box] | None = None
         self.ocr_calls = 0  # for diagnostics/tests
 
     def reset(self) -> None:
         self._pending = None
         self._stable = 0
         self._last_text = None
+        self._last_boxes = None
 
     def _lookup(self, box: Box, thumb: np.ndarray) -> str | None:
         for entry in reversed(self._cache):
@@ -214,7 +230,11 @@ class SceneTracker:
         lines = [line for line in lines if is_japanese(line.text)]
         lines = lines + self._orphans(image, lines)
         scene = Scene.from_lines(reading_sorted(lines))
-        if scene.text_signature == self._last_text:
+        # Emit when the text OR where it sits changed: an emulator hiding its menu
+        # bar, a resized window or scrolling text moves lines without changing
+        # them, and stale positions make the mouse map to the wrong word.
+        boxes_now = [line.box for line in scene.lines]
+        if scene.text_signature == self._last_text and not layout_moved(self._last_boxes, boxes_now):
             return None
-        self._last_text = scene.text_signature
+        self._last_text, self._last_boxes = scene.text_signature, boxes_now
         return scene

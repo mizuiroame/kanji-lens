@@ -57,6 +57,9 @@ def _setup_diagnostics() -> None:
     sys.excepthook = excepthook
     if sys.stderr is None:  # pythonw: libraries that print progress would crash on None
         sys.stderr = open(paths.data_dir() / "stderr.log", "a", encoding="utf-8")  # noqa: SIM115
+        # the CLI's basicConfig handler captured the None stream; drop it
+        for h in [h for h in root.handlers if isinstance(h, logging.StreamHandler) and getattr(h, "stream", 1) is None]:
+            root.removeHandler(h)
     if sys.stdout is None:
         sys.stdout = sys.stderr
 

@@ -133,9 +133,12 @@ class HoverSession(QObject):
             if self._frame is not None:  # same text; just follow the window if it moved
                 self._frame = _Frame(self._frame.scene, rect, scale)
             return
+        same_text = self._frame is not None and self._frame.scene.text_signature == scene.text_signature
         self._frame = _Frame(scene, rect, scale)
+        self._hovered = None  # positions changed: re-resolve the word under the mouse
+        if same_text:
+            return  # only moved: keep annotations, don't announce
         self._annotated.clear()
-        self._hovered = None
         lines = len(scene.lines)
         self.window.status(f"Hover: {lines} text line{'s' * (lines != 1)} found", 3000)
 
@@ -189,11 +192,11 @@ class HoverSession(QObject):
         highlight = sentence_idx.index(index) if index in sentence_idx else None
         sentence = paragraph.text[s0:s1]
         self.card.show_word(
-            detail_html.hover_html(detail, known),
+            self._banner() + detail_html.hover_html(detail, known),
             sentence_words,
             highlight,
             self._translation_text(sentence),
-            self._footer(),
+            FOOTER_HINT,
         )
         self.card.show_near(pos)
         boxes = paragraph.span_boxes(*spans[index])
@@ -253,10 +256,11 @@ class HoverSession(QObject):
         if self._current_sentence == sentence and self.card.isVisible():
             self.card.set_translation(text)
 
-    def _footer(self) -> str:
+    def _banner(self) -> str:
+        """Big confirmation at the top of the card right after Ctrl+Alt+K."""
         if self._flash and time.monotonic() < self._flash_until:
-            return self._flash
-        return FOOTER_HINT
+            return f'<div style="font-size:13pt; font-weight:600; margin-bottom:6px;">{self._flash}</div>'
+        return ""
 
     def toggle_known_hovered(self) -> None:
         lemma = self._hovered_lemma
@@ -269,10 +273,10 @@ class HoverSession(QObject):
         known = self.window.ctx.known
         if known.is_word_known(lemma):
             known.remove_word(lemma)
-            self._flash = f'<span style="color:{theme.RUBY};">✗ {lemma} — furigana back on</span>'
+            self._flash = f'<span style="color:{theme.RUBY};">✗ {lemma}: furigana back on</span>'
         else:
             known.add_word(lemma)
-            self._flash = f'<span style="color:{theme.JLPT_COLORS[5]};">✓ {lemma} marked as known — no more furigana for it</span>'
+            self._flash = f'<span style="color:{theme.JLPT_COLORS[5]};">✓ {lemma} marked as known</span>'
         self._flash_until = time.monotonic() + FLASH_SECONDS
         self.refresh_known()
 

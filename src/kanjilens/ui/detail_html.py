@@ -149,7 +149,7 @@ def hover_html(detail: WordDetail, known_word: bool) -> str:
     """Compact card header + definitions for the hover popup."""
     word = detail.word
     badge = _badge(detail.jlpt)
-    known = f'&nbsp;&nbsp;<span style="color:{theme.PAPER_DIM};">✓ known</span>' if known_word else ""
+    known = f'&nbsp;&nbsp;<span style="color:{theme.JLPT_COLORS[5]}; font-weight:600;">✓ KNOWN</span>' if known_word else ""
     parts = [
         f'<span style="font-size:26pt;">{escape(word.lemma)}</span>&nbsp;&nbsp;'
         f'<span style="font-size:15pt; color:{theme.RUBY};">{escape(word.lemma_reading)}</span>',

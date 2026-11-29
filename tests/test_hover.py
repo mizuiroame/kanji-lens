@@ -120,8 +120,8 @@ def test_known_hotkey_toggles_hovered_word(window, monkeypatch):
     point_at(monkeypatch, window, TEXT.index("行"))
     window.hover.toggle_known_hovered()
     assert window.ctx.known.is_word_known("行く")
-    assert "✓ known" in window.hover.card.header.text()
-    assert "marked as known" in window.hover.card.footer.text()  # visible confirmation
+    assert "✓ KNOWN" in window.hover.card.header.text()
+    assert "marked as known" in window.hover.card.header.text()  # big confirmation at the top
     window.hover.toggle_known_hovered()
     assert not window.ctx.known.is_word_known("行く")
 
@@ -257,3 +257,17 @@ def test_known_hotkey_ignored_when_nothing_was_hovered_recently(window, monkeypa
     window.hover._hovered_at -= 10
     window.hover.toggle_known_hovered()
     assert not window.ctx.known.is_word_known("行く")
+
+
+def test_hover_follows_text_that_moved_without_changing(window, monkeypatch):
+    det = window.hover.tracker._detector
+    window.hover.start(FakeTarget())
+    settle(window)
+    det.boxes = [Box(LINE.x0, LINE.y0 + 60, LINE.x1, LINE.y1 + 60)]  # whole text shifted down
+    settle(window)
+    target = window.hover.target.rect()
+    step = LINE.width / len(TEXT)
+    pos = QPoint(target.x() + LINE.x0 + int(step * (TEXT.index("行") + 0.5)), target.y() + 125 + 60)
+    monkeypatch.setattr("kanjilens.ui.hover_session.QCursor.pos", staticmethod(lambda: pos))
+    window.hover.track_cursor()
+    assert window.hover.card.isVisible() and "行く" in window.hover.card.header.text()

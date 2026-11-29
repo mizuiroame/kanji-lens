@@ -183,3 +183,15 @@ def test_no_probe_after_sentence_final_punctuation():
     open_ = make_paragraph([TextLine(Box(0, 0, 400, 40), "続きがあり")])
     assert orphan_probe(done) is None
     assert orphan_probe(open_) is not None
+
+
+def test_tracker_emits_new_geometry_when_same_text_moves():
+    det = FakeDetector([Box(100, 100, 710, 160)])
+    tracker = SceneTracker(det, lambda crop, v: "電話を手掛かりに")
+    tracker.update(_frame()); first = tracker.update(_frame())
+    det.boxes = [Box(100, 140, 710, 200)]  # e.g. the emulator hid its menu bar: content shifted 40px
+    tracker.update(_frame())
+    moved = tracker.update(_frame())
+    assert moved is not None, "same text at a new position must still update the hit-test geometry"
+    assert moved.lines[0].box.y0 == 140 and first.lines[0].box.y0 == 100
+    assert tracker.ocr_calls == 1 or tracker.ocr_calls == 2  # cached or re-read, never more
