@@ -16,13 +16,13 @@ from ..capture import screen as screen_capture
 from . import theme
 from .ruby_view import RubyView
 
-CARD_WIDTH = 860
+CARD_WIDTH = 940
 WORD_COLUMN_PX = 290
 CARD_ALPHA = 240
 CURSOR_OFFSET = QPoint(18, 22)
-SENTENCE_FONT_PT = 17
-SENTENCE_RUBY_SCALE = 0.62  # furigana big enough to actually read (~10.5pt)
-SENTENCE_MIN_RUBY_PT = 10.0
+SENTENCE_FONT_PT = 20
+SENTENCE_RUBY_SCALE = 0.65  # furigana big enough to read at a glance (13pt)
+SENTENCE_MIN_RUBY_PT = 13.0
 UNDERLINE_PX = 3
 
 _OVERLAY_FLAGS = (
@@ -82,7 +82,7 @@ class HoverCard(QWidget):
         columns.addWidget(divider)
         columns.addLayout(right, 1)
 
-        self.footer = QLabel()
+        self.footer = QLabel(textFormat=Qt.TextFormat.RichText)
         self.footer.setObjectName("caption")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 10)

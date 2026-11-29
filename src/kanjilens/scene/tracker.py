@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
 from ..text.chars import is_japanese
-from .detect import Box
+from .detect import Box, reading_order
 from .layout import Scene, TextLine
 
 BOX_QUANT_PX = 8
@@ -60,6 +60,69 @@ def line_thumbnail(crop: Image.Image, vertical: bool) -> np.ndarray:
 
 def thumb_change(a: np.ndarray, b: np.ndarray) -> float:
     return float((np.abs(a - b) > PIXEL_DELTA).mean())
+
+
+ORPHAN_WIDTH_CHARS = 4  # look this many characters wide below an unfinished paragraph
+ORPHAN_MIN_INK = 0.01  # share of text-coloured pixels in the probe that counts as "something written"
+_SENTENCE_FINAL = "。．.！!？?」』）)…"
+
+
+def _overlaps(a: Box, b: Box) -> bool:
+    return a.x0 < b.x1 and b.x0 < a.x1 and a.y0 < b.y1 and b.y0 < a.y1
+
+
+def orphan_probe(paragraph) -> Box | None:
+    last = paragraph.lines[-1]
+    if last.box.vertical or not last.text or last.text[-1] in _SENTENCE_FINAL:
+        return None
+    height = last.box.height
+    if len(paragraph.lines) > 1:
+        spacing = last.box.y0 - paragraph.lines[-2].box.y1
+    else:
+        spacing = round(height * 0.6)
+    left = min(line.box.x0 for line in paragraph.lines)
+    top = last.box.y1 + max(0, spacing)
+    return Box(left, top, left + height * ORPHAN_WIDTH_CHARS, top + height)
+
+
+def otsu_threshold(gray: np.ndarray) -> int:
+    hist = np.bincount(gray.ravel(), minlength=256).astype(np.float64)
+    total = hist.sum()
+    levels = np.arange(256)
+    weight_bg = np.cumsum(hist)
+    mean_bg = np.cumsum(hist * levels)
+    weight_fg = total - weight_bg
+    with np.errstate(divide="ignore", invalid="ignore"):
+        between = (mean_bg[-1] * weight_bg - mean_bg * total) ** 2 / (weight_bg * weight_fg)
+    return int(np.nanargmax(np.nan_to_num(between)))
+
+
+def text_polarity(line_crop: Image.Image) -> tuple[int, bool]:
+    """Learn the text's brightness from a line we know contains text: (threshold, bright_text)."""
+    gray = np.asarray(ImageOps.grayscale(line_crop))
+    threshold = otsu_threshold(gray)
+    bright_text = float((gray > threshold).mean()) < 0.5  # text is the minority of a line's pixels
+    return threshold, bright_text
+
+
+def ink_extent(crop: Image.Image, threshold: int, bright_text: bool) -> tuple[int, int] | None:
+    """Horizontal [start, end) of text-coloured pixels in a probe, or None if it's background."""
+    if crop.width < 4 or crop.height < 4:
+        return None
+    gray = np.asarray(ImageOps.grayscale(crop))
+    mask = gray > threshold if bright_text else gray < threshold
+    if mask.mean() < ORPHAN_MIN_INK:
+        return None
+    columns = np.nonzero(mask.sum(axis=0) >= max(2, crop.height // 10))[0]
+    if columns.size == 0:
+        return None
+    pad = crop.height // 8
+    return max(0, int(columns.min()) - pad), min(crop.width, int(columns.max()) + 1 + pad)
+
+
+def reading_sorted(lines: list[TextLine]) -> list[TextLine]:
+    order = {id(box): i for i, box in enumerate(reading_order([line.box for line in lines]))}
+    return sorted(lines, key=lambda line: order.get(id(line.box), 0))
 
 
 def _signature(boxes: list[Box]) -> tuple:
@@ -108,6 +171,32 @@ class SceneTracker:
         del self._cache[:-CACHE_LIMIT]
         return text
 
+    def _orphans(self, image: Image.Image, lines: list[TextLine]) -> list[TextLine]:
+        """Lines the detector misses: a lone character wrapped onto its own line.
+
+        The DB detector reliably skips a single isolated glyph (e.g. the final う
+        of 「…訪れたとい／う」), which also truncates the sentence for translation.
+        If a paragraph stops without sentence-final punctuation, look one line
+        further down for ink and read it.
+        """
+        found: list[TextLine] = []
+        boxes = [line.box for line in lines]
+        for paragraph in Scene.from_lines(lines).paragraphs:
+            probe = orphan_probe(paragraph)
+            if probe is None or probe.y1 > image.height or any(iou(probe, b) > 0 or _overlaps(probe, b) for b in boxes):
+                continue
+            threshold, bright = text_polarity(crop_line(image, paragraph.lines[-1].box))
+            ink = ink_extent(image.crop((probe.x0, probe.y0, min(probe.x1, image.width), probe.y1)), threshold, bright)
+            if ink is None:
+                continue
+            # A lone glyph is taller than wide; keep the box at least square so it
+            # isn't mistaken for a vertical column and joins its paragraph.
+            box = Box(probe.x0 + ink[0], probe.y0, max(probe.x0 + ink[1], probe.x0 + ink[0] + probe.height), probe.y1)
+            text = self._read(image, box)
+            if is_japanese(text):
+                found.append(TextLine(box, text))
+        return found
+
     def update(self, image: Image.Image) -> Scene | None:
         """Returns a new Scene when the visible text changed, otherwise None."""
         boxes = self._detector.detect(image)
@@ -122,7 +211,9 @@ class SceneTracker:
             return None
         lines = [TextLine(box, self._read(image, box)) for box in boxes]
         # Menus, HUD numbers and Latin UI text aren't what we're here for.
-        scene = Scene.from_lines([line for line in lines if is_japanese(line.text)])
+        lines = [line for line in lines if is_japanese(line.text)]
+        lines = lines + self._orphans(image, lines)
+        scene = Scene.from_lines(reading_sorted(lines))
         if scene.text_signature == self._last_text:
             return None
         self._last_text = scene.text_signature

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -22,7 +23,7 @@ from ..annotate import AnnotatedWord, word_at, word_spans
 from ..scene.detect import TextDetector
 from ..scene.layout import Paragraph, Scene, sentence_span
 from ..scene.tracker import SceneTracker
-from . import detail_html
+from . import detail_html, theme
 from .hover_popup import HoverCard, WordHighlight
 from .targets import Target
 
@@ -35,6 +36,8 @@ SCAN_INTERVAL_MS = 500
 CURSOR_INTERVAL_MS = 50
 HIDE_GRACE_MS = 350
 TRANSLATION_CACHE = 200
+FLASH_SECONDS = 2.5
+FOOTER_HINT = "Ctrl+Alt+K mark word known · Ctrl+Alt+H hover off"
 TRANSLATING = "translating…"
 TRANSLATION_NOT_INSTALLED = "Offline translation not installed — run: kanjilens setup --translation"
 
@@ -72,6 +75,8 @@ class HoverSession(QObject):
         self._translations: dict[str, str] = {}
         self._pending_translations: set[str] = set()
         self._current_sentence = ""
+        self._flash = ""
+        self._flash_until = 0.0
         self._translation_missing = False
         self._scan = QTimer(self, interval=SCAN_INTERVAL_MS, timeout=self.scan)
         self._cursor = QTimer(self, interval=CURSOR_INTERVAL_MS, timeout=self.track_cursor)
@@ -185,7 +190,7 @@ class HoverSession(QObject):
             sentence_words,
             highlight,
             self._translation_text(sentence),
-            "Ctrl+Alt+K mark known · Ctrl+Alt+H hover off",
+            self._footer(),
         )
         self.card.show_near(pos)
         boxes = paragraph.span_boxes(*spans[index])
@@ -245,12 +250,23 @@ class HoverSession(QObject):
         if self._current_sentence == sentence and self.card.isVisible():
             self.card.set_translation(text)
 
+    def _footer(self) -> str:
+        if self._flash and time.monotonic() < self._flash_until:
+            return self._flash
+        return FOOTER_HINT
+
     def toggle_known_hovered(self) -> None:
         lemma = self._hovered_lemma
         if lemma is None or not self.card.isVisible():
             return
         known = self.window.ctx.known
-        (known.remove_word if known.is_word_known(lemma) else known.add_word)(lemma)
+        if known.is_word_known(lemma):
+            known.remove_word(lemma)
+            self._flash = f'<span style="color:{theme.RUBY};">✗ {lemma} — furigana back on</span>'
+        else:
+            known.add_word(lemma)
+            self._flash = f'<span style="color:{theme.JLPT_COLORS[5]};">✓ {lemma} marked as known — no more furigana for it</span>'
+        self._flash_until = time.monotonic() + FLASH_SECONDS
         self.refresh_known()
 
     def refresh_known(self) -> None:

@@ -121,6 +121,7 @@ def test_known_hotkey_toggles_hovered_word(window, monkeypatch):
     window.hover.toggle_known_hovered()
     assert window.ctx.known.is_word_known("行く")
     assert "✓ known" in window.hover.card.header.text()
+    assert "marked as known" in window.hover.card.footer.text()  # visible confirmation
     window.hover.toggle_known_hovered()
     assert not window.ctx.known.is_word_known("行く")
 
@@ -236,4 +237,4 @@ def test_card_is_wide_not_tall(window, monkeypatch):
     point_at(monkeypatch, window, TEXT.index("行"))
     card = window.hover.card
     assert card.width() > card.height()
-    assert card.sentence._ruby_font.pointSizeF() >= 10
+    assert card.sentence._ruby_font.pointSizeF() >= 13

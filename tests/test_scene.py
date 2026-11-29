@@ -151,3 +151,35 @@ def test_tracker_rereads_when_text_changes():
 def test_iou():
     assert iou(Box(0, 0, 10, 10), Box(0, 0, 10, 10)) == 1.0
     assert iou(Box(0, 0, 10, 10), Box(20, 20, 30, 30)) == 0.0
+
+
+def test_lone_character_on_its_own_line_is_recovered():
+    img = Image.new("RGB", (800, 400), (20, 30, 60))
+    draw = ImageDraw.Draw(img)
+    for y in (100, 200):  # two detected lines of "text"
+        for x in range(100, 700, 30):
+            draw.rectangle((x, y, x + 20, y + 50), fill="white")
+    draw.rectangle((104, 300, 124, 350), fill="white")  # lone glyph the detector missed
+    draw.rectangle((400, 300, 700, 380), fill=(30, 45, 80))  # some background shape: not text-coloured
+    boxes = [Box(95, 95, 705, 155), Box(95, 195, 705, 255)]
+    texts = {0: "訪れたと", 1: "訪れたとい"}
+    calls = []
+
+    def read(crop, vertical):
+        calls.append(crop.size)
+        return "う" if crop.width < 120 else texts[len(calls) - 1]
+
+    tracker = SceneTracker(FakeDetector(boxes), read)
+    tracker.update(img)
+    scene = tracker.update(img)
+    assert scene.text_signature == ("訪れたと訪れたという",)
+
+
+def test_no_probe_after_sentence_final_punctuation():
+    from kanjilens.scene.layout import make_paragraph
+    from kanjilens.scene.tracker import orphan_probe
+
+    done = make_paragraph([TextLine(Box(0, 0, 400, 40), "終わった。")])
+    open_ = make_paragraph([TextLine(Box(0, 0, 400, 40), "続きがあり")])
+    assert orphan_probe(done) is None
+    assert orphan_probe(open_) is not None
