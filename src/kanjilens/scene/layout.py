@@ -8,6 +8,7 @@ right character in practice.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -22,25 +23,34 @@ SENTENCE_END = re.compile(r"[。！？!?…]+[」』）)]*")
 class TextLine:
     box: Box
     text: str
+    # Character grid along the line (x for horizontal, y for vertical text).
+    # Set from the whole paragraph by make_paragraph; None = spread over the box.
+    origin: float | None = None
+    pitch: float | None = None
+
+    def _grid(self) -> tuple[float, float]:
+        if self.origin is not None and self.pitch:
+            return self.origin, self.pitch
+        n = max(len(self.text), 1)
+        if self.box.vertical:
+            return float(self.box.y0), self.box.height / n
+        return float(self.box.x0), self.box.width / n
 
     def char_index_at(self, x: float, y: float) -> int | None:
         if not self.text or not self.box.contains(x, y):
             return None
-        if self.box.vertical:
-            ratio = (y - self.box.y0) / max(self.box.height, 1)
-        else:
-            ratio = (x - self.box.x0) / max(self.box.width, 1)
-        return min(len(self.text) - 1, max(0, int(ratio * len(self.text))))
+        origin, pitch = self._grid()
+        along = y if self.box.vertical else x
+        return min(len(self.text) - 1, max(0, int((along - origin) // pitch)))
 
     def char_span_box(self, start: int, end: int) -> Box:
         """Screen box covering characters [start, end) of this line."""
-        n = max(len(self.text), 1)
+        origin, pitch = self._grid()
         b = self.box
+        a, z = round(origin + start * pitch), round(origin + end * pitch)
         if b.vertical:
-            step = b.height / n
-            return Box(b.x0, round(b.y0 + start * step), b.x1, round(b.y0 + end * step))
-        step = b.width / n
-        return Box(round(b.x0 + start * step), b.y0, round(b.x0 + end * step), b.y1)
+            return Box(b.x0, a, b.x1, z)
+        return Box(a, b.y0, z, b.y1)
 
 
 @dataclass(frozen=True)
@@ -69,7 +79,41 @@ class Paragraph:
         return boxes
 
 
+GRID_MIN_CHARS = 4  # lines this long define the paragraph's character pitch
+SNAP_BIAS = 0.2  # edge within the last 20% of a cell = the line starts at the next cell
+
+
+def _with_grid(lines: list[TextLine]) -> list[TextLine]:
+    """Snap every line of a paragraph to one monospaced character grid.
+
+    Japanese is set on a fixed pitch and lines share a left margin, but the
+    detector's box edges are unreliable: it cuts the thin stroke of a leading
+    「 or 『, which shifted every character on that line by half a cell and
+    sent the mouse to the neighbouring word. Pitch comes from the paragraph's
+    long lines (their median width per character); each line's start is its
+    box edge snapped to the paragraph's grid.
+    """
+    if not lines:
+        return lines
+    vertical = lines[0].box.vertical
+    sizes = [(l.box.height if vertical else l.box.width) / len(l.text) for l in lines if len(l.text) >= GRID_MIN_CHARS]
+    if not sizes:
+        return lines
+    pitch = sorted(sizes)[len(sizes) // 2]
+    margin = min((l.box.y0 if vertical else l.box.x0) for l in lines)
+    snapped = []
+    for line in lines:
+        edge = line.box.y0 if vertical else line.box.x0
+        # A lost bracket stroke only makes the box start LATE (by up to ~3/4 of a
+        # cell); a real indent moves it by at least a whole cell. So take the
+        # cell the edge falls in, unless it is almost at the next one.
+        origin = margin + math.floor((edge - margin) / pitch + SNAP_BIAS) * pitch
+        snapped.append(TextLine(line.box, line.text, origin, pitch))
+    return snapped
+
+
 def make_paragraph(lines: list[TextLine]) -> Paragraph:
+    lines = _with_grid(lines)
     offsets, pos = [], 0
     for line in lines:
         offsets.append(pos)

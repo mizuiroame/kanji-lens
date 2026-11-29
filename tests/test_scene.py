@@ -195,3 +195,34 @@ def test_tracker_emits_new_geometry_when_same_text_moves():
     assert moved is not None, "same text at a new position must still update the hit-test geometry"
     assert moved.lines[0].box.y0 == 140 and first.lines[0].box.y0 == 100
     assert tracker.ocr_calls == 1 or tracker.ocr_calls == 2  # cached or re-read, never more
+
+
+def test_bracket_line_snaps_to_paragraph_grid():
+    # Two full lines at pitch 50 from x=100; the third starts with 「 whose thin
+    # stroke the detector cut, so its box starts 30px late (x=130, not 100).
+    lines = [
+        TextLine(Box(100, 0, 1000, 50), "あ" * 18),
+        TextLine(Box(100, 100, 1000, 150), "い" * 18),
+        TextLine(Box(130, 200, 1000, 250), "「海上の崖で人と会う」というあなたか"),
+    ]
+    para = Scene.from_lines(lines).paragraphs[0]
+    third = para.lines[2]
+    # cursor in the middle of the 2nd cell (海) on the true grid: x = 100 + 1.5 * 50
+    assert third.text[third.char_index_at(175, 225)] == "海"
+    assert third.text[third.char_index_at(225, 225)] == "上"
+    assert third.char_span_box(1, 3).x0 == 150  # 海上 underline starts on the grid
+
+
+def test_single_line_paragraph_uses_its_own_box():
+    line = TextLine(Box(0, 0, 400, 40), "探偵倶楽部")
+    para = Scene.from_lines([line]).paragraphs[0]
+    assert para.lines[0].char_index_at(390, 20) == 4
+
+
+def test_indented_line_starts_one_cell_in():
+    lines = [
+        TextLine(Box(100, 0, 1000, 50), "あ" * 18),
+        TextLine(Box(152, 100, 1000, 150), "い" * 17),  # indented by one cell (+ glyph side bearing)
+    ]
+    second = Scene.from_lines(lines).paragraphs[0].lines[1]
+    assert second.origin == 150
