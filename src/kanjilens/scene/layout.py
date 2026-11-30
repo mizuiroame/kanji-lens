@@ -80,7 +80,14 @@ class Paragraph:
 
 
 GRID_MIN_CHARS = 4  # lines this long define the paragraph's character pitch
+SAME_SIZE_RATIO = 0.6  # lines thinner/thicker than this vs. the paragraph's are another font size
 SNAP_BIAS = 0.2  # edge within the last 20% of a cell = the line starts at the next cell
+
+
+def _same_size(line: TextLine, thickness: int) -> bool:
+    if len(line.text) < GRID_MIN_CHARS:
+        return True  # 「 or … alone has a thin box; its thickness says nothing about the font size
+    return SAME_SIZE_RATIO <= line.box.thickness / max(thickness, 1) <= 1 / SAME_SIZE_RATIO
 
 
 def _with_grid(lines: list[TextLine]) -> list[TextLine]:
@@ -91,18 +98,25 @@ def _with_grid(lines: list[TextLine]) -> list[TextLine]:
     「 or 『, which shifted every character on that line by half a cell and
     sent the mouse to the neighbouring word. Pitch comes from the paragraph's
     long lines (their median width per character); each line's start is its
-    box edge snapped to the paragraph's grid.
+    box edge snapped to the paragraph's grid. Lines set in another character
+    size (a logo's small second column) keep their own box.
     """
     if not lines:
         return lines
     vertical = lines[0].box.vertical
-    sizes = [(l.box.height if vertical else l.box.width) / len(l.text) for l in lines if len(l.text) >= GRID_MIN_CHARS]
-    if not sizes:
+    long_lines = [l for l in lines if len(l.text) >= GRID_MIN_CHARS]
+    if not long_lines:
         return lines
-    pitch = sorted(sizes)[len(sizes) // 2]
-    margin = min((l.box.y0 if vertical else l.box.x0) for l in lines)
+    reference = sorted(l.box.thickness for l in long_lines)[len(long_lines) // 2]
+    long_lines = [l for l in long_lines if _same_size(l, reference)]
+    sizes = sorted((l.box.height if vertical else l.box.width) / len(l.text) for l in long_lines)
+    pitch = sizes[len(sizes) // 2]
+    margin = min((l.box.y0 if vertical else l.box.x0) for l in lines if _same_size(l, reference))
     snapped = []
     for line in lines:
+        if not _same_size(line, reference):
+            snapped.append(line)
+            continue
         edge = line.box.y0 if vertical else line.box.x0
         # A lost bracket stroke only makes the box start LATE (by up to ~3/4 of a
         # cell); a real indent moves it by at least a whole cell. So take the

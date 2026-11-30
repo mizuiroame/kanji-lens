@@ -226,3 +226,51 @@ def test_indented_line_starts_one_cell_in():
     ]
     second = Scene.from_lines(lines).paragraphs[0].lines[1]
     assert second.origin == 150
+
+
+def test_line_in_another_character_size_keeps_its_own_box():
+    # A vertical logo: big 5-character column, small 6-character one beside it.
+    lines = [
+        TextLine(Box(365, 408, 545, 1187), "探偵倶楽部"),
+        TextLine(Box(289, 737, 363, 1086), "消えた後継者"),
+    ]
+    small = Scene.from_lines(lines).paragraphs[0].lines[1]
+    assert [small.text[small.char_index_at(320, y)] for y in (760, 880, 1060)] == ["消", "た", "者"]
+
+
+def test_one_pixel_jitter_across_a_rounding_edge_still_counts_as_stable():
+    # Animated backgrounds move box edges 1-2 px on every scan; the text is still there.
+    det = FakeDetector([Box(100, 103, 710, 160)])
+    tracker = SceneTracker(det, lambda crop, v: "勇者よ")
+    assert tracker.update(_frame()) is None
+    det.boxes = [Box(101, 104, 712, 161)]
+    assert tracker.update(_frame()) is not None
+
+
+def test_growing_line_is_not_read_until_it_stops():
+    det = FakeDetector([Box(100, 100, 300, 160)])
+    tracker = SceneTracker(det, lambda crop, v: "勇者よ")
+    for x1 in (300, 360, 420, 480):  # typewriter effect, one character per scan
+        det.boxes = [Box(100, 100, x1, 160)]
+        assert tracker.update(_frame()) is None
+    assert tracker.update(_frame()) is not None
+
+
+def test_slow_scroll_does_not_pass_as_jitter_forever():
+    det = FakeDetector([Box(100, 100, 710, 160)])
+    tracker = SceneTracker(det, lambda crop, v: "勇者よ")
+    resets = 0
+    for step in range(1, 13):
+        tracker.update(_frame())
+        resets += tracker._stable == 0
+        det.boxes = [Box(100, 100 - 5 * step, 710, 160 - 5 * step)]
+    assert resets >= 3  # first frame + every time it drifted past the tolerance
+
+
+def test_long_title_does_not_take_the_grid_from_the_body():
+    lines = [
+        TextLine(Box(100, 0, 2500, 120), "題" * 20),
+        TextLine(Box(100, 150, 1000, 200), "あ" * 18),
+        TextLine(Box(130, 230, 1000, 280), "「" + "い" * 17),
+    ]
+    assert Scene.from_lines(lines).paragraphs[0].lines[2].origin == 100

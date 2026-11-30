@@ -3,7 +3,8 @@
 Why the old live mode "reset" on animated games: it compared whole frames, so
 a flickering background looked like new text. Here only *text lines* matter:
 
-* line boxes must be stable for a tick before reading (typewriter effects),
+* line boxes must be stable for a tick before reading (typewriter effects);
+  the detector's 1-3 px jitter on animated backgrounds counts as stable,
 * each line is cached by position + a coarse thumbnail, so an unchanged line
   is never OCR'd twice, even if the detector jitters by a few pixels,
 * a scene is only emitted when the recognised text actually changed.
@@ -21,7 +22,6 @@ from ..text.chars import is_japanese
 from .detect import Box, reading_order
 from .layout import Scene, TextLine
 
-BOX_QUANT_PX = 8
 THUMB_SIZE = (96, 16)  # along x across; fixed so any two thumbnails compare
 PIXEL_DELTA = 40
 SAME_LINE_CHANGE = 0.08  # thumbnails differing in fewer pixels than this = same text
@@ -139,11 +139,6 @@ def layout_moved(old: list[Box] | None, new: list[Box]) -> bool:
     return False
 
 
-def _signature(boxes: list[Box]) -> tuple:
-    q = BOX_QUANT_PX
-    return tuple((b.x0 // q, b.y0 // q, b.x1 // q, b.y1 // q) for b in boxes)
-
-
 @dataclass
 class _Cached:
     box: Box
@@ -156,7 +151,7 @@ class SceneTracker:
         self._detector = detector
         self._read_line = read_line
         self._stable_ticks = stable_ticks
-        self._pending: tuple | None = None
+        self._pending: list[Box] | None = None
         self._stable = 0
         self._cache: list[_Cached] = []
         self._last_text: tuple[str, ...] | None = None
@@ -216,9 +211,10 @@ class SceneTracker:
     def update(self, image: Image.Image) -> Scene | None:
         """Returns a new Scene when the visible text changed, otherwise None."""
         boxes = self._detector.detect(image)
-        signature = _signature(boxes)
-        if signature != self._pending:
-            self._pending, self._stable = signature, 0
+        moved = layout_moved(self._pending, boxes)
+        if moved:  # compare with where it settled, so slow scrolling doesn't pass as jitter
+            self._pending = boxes
+            self._stable = 0
             if self._stable_ticks > 0:
                 return None
         else:
