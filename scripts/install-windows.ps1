@@ -23,6 +23,7 @@ Write-Host ">> Installing CPU-only PyTorch"
 $Extras = if ($NoTranslation) { "ocr" } else { "ocr,translate" }
 Write-Host ">> Installing KanjiLens [$Extras]"
 & $Py -m pip install "$Repo[$Extras]"
+if ($LASTEXITCODE -ne 0) { throw "KanjiLens could not be installed." }
 
 $Exe = Join-Path $Venv "Scripts\kanjilens.exe"
 Write-Host ">> Building dictionary"
