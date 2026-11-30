@@ -1,9 +1,16 @@
 """The notice over the game between choosing a window and the first text, and the app icon."""
 
+import pytest
 from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QApplication
 
 from .test_hover import FakeDetector, FakeTarget, LineOcr, qapp, settle, window  # noqa: F401 - fixtures
+
+
+@pytest.fixture(autouse=True)
+def overlays_excluded_from_capture(monkeypatch):
+    """As on Windows, whatever the tests run on; the X11 test turns it off."""
+    monkeypatch.setattr("kanjilens.ui.hover_session.CAPTURE_EXCLUSION", True)
 
 
 class SlowOcr(LineOcr):
