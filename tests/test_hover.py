@@ -50,6 +50,9 @@ class LineOcr(FakeOcr):
         self.calls.append(crop.size)
         return TEXT
 
+    def read_lines(self, crops):
+        return [self.read_line(crop, vertical) for crop, vertical in crops]
+
 
 @pytest.fixture(scope="module")
 def qapp():
@@ -179,6 +182,7 @@ def test_non_japanese_lines_are_dropped(window):
     window.hover.tracker._detector = Mixed([Box(0, 0, 300, 20), LINE])
     texts = iter(["Archivo Emulación Ver", TEXT])
     window.hover.tracker._read_line = lambda crop, vertical=False: next(texts)
+    window.hover.tracker._read_lines = None
     window.hover.start(FakeTarget())
     settle(window)
     assert window.hover._frame.scene.text_signature == (TEXT,)
@@ -348,6 +352,7 @@ def _two_line_scene(window):
     texts = iter(TWO_LINES)
     window.hover.tracker._detector = FakeDetector(boxes)
     window.hover.tracker._read_line = lambda crop, vertical=False: next(texts)
+    window.hover.tracker._read_lines = None
     for lemma in ("電話", "名前"):
         window.ctx.known.add_word(lemma)
     window.hover.start(FakeTarget())
@@ -469,16 +474,33 @@ def test_known_hotkey_double_press_counts_once(window, monkeypatch):
     assert window.ctx.known.is_word_known("思い出す")
 
 
-def test_known_words_show_up_in_the_app_while_the_list_is_open(window, monkeypatch):
-    before = len(window.ctx.known.words())
+def test_known_words_show_up_in_their_tab(window, monkeypatch):
+    before = len(window.ctx.known.words()) + len(window.ctx.known.kanji())
     _two_line_scene(window)
-    window.open_known()
     _hover_word(window, monkeypatch, "訪れ")
     window.hover.known_hotkey()
-    tab = window.known_dialog.words_tab
+    tab = window.known_panel.words_tab
     assert "訪れる" in [tab.list.item(i).text() for i in range(tab.list.count())]
-    assert f"({before + 3})" in window.known_action.text()
-    window.known_dialog.close()
+    added = len(window.ctx.known.words()) + len(window.ctx.known.kanji()) - before
+    assert added >= 1
+    index = window.tabs.indexOf(window.known_panel)
+    assert window.tabs.isTabVisible(index) and window.tabs.tabText(index) == f"Known words ({before + added})"
+
+
+def test_removing_a_known_word_stays_in_the_known_tab(window):
+    window.analyze("本を読む")
+    window.ctx.known.add_word("本")
+    window.open_known()
+    window.known_panel.refresh()
+    items = window.known_panel.words_tab.list
+    items.setCurrentItem(next(items.item(i) for i in range(items.count()) if items.item(i).text() == "本"))
+    window.known_panel.words_tab.remove_button.click()
+    assert not window.ctx.known.is_word_known("本")
+    assert window.tabs.currentWidget() is window.known_panel
+    window.show_text("名前を思い出す")  # from the live panel
+    assert window.tabs.currentWidget() is window.known_panel
+    window.show_word(0)
+    assert window.tabs.currentWidget() is window.word_view
 
 
 def test_main_window_opens_fully_inside_the_primary_screen(window):

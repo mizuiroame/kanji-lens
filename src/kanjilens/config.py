@@ -30,6 +30,7 @@ class Settings:
     fixed_region: Region | None = None  # OCR this region of every new screenshot
     use_fixed_region: bool = False
     hotkey: str = "<ctrl>+<alt>+j"
+    use_gpu: bool = True  # read text on an NVIDIA GPU when there is one; False = always the CPU
     font_size: int = 26
     show_jlpt_colors: bool = True
     show_furigana: bool = True

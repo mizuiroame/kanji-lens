@@ -1,4 +1,4 @@
-"""Manage known words and kanji: add, remove, import a list (e.g. Anki export)."""
+"""Known words and kanji, as a tab of the main window: add, remove, import a list (e.g. Anki export)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ from pathlib import Path
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QDialog,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -52,13 +51,11 @@ class _ListTab(QWidget):
             item.setHidden(bool(text) and text not in item.text())
 
 
-class KnownDialog(QDialog):
+class KnownPanel(QWidget):
     changed = Signal()
 
     def __init__(self, store: KnownStore, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Known words & kanji")
-        self.resize(440, 560)
         self._store = store
         self.words_tab = _ListTab("Add a word in dictionary form, e.g. 食べる")
         self.kanji_tab = _ListTab("Add kanji — you can paste several: 日本語")
@@ -70,16 +67,11 @@ class KnownDialog(QDialog):
         info.setObjectName("caption")
         import_button = QPushButton("Import list…")
         import_button.setToolTip("Text/CSV/TSV file, one word or kanji per line (first column is used)")
-        close_button = QPushButton("Close")
-        close_button.setDefault(True)
-        buttons = QHBoxLayout()
-        buttons.addWidget(import_button)
-        buttons.addStretch(1)
-        buttons.addWidget(close_button)
         layout = QVBoxLayout(self)
-        layout.addWidget(info)
+        layout.setContentsMargins(0, 8, 0, 0)
         layout.addWidget(tabs, 1)
-        layout.addLayout(buttons)
+        layout.addWidget(info)
+        layout.addWidget(import_button)
 
         self.words_tab.add_button.clicked.connect(self._add_word)
         self.words_tab.entry.returnPressed.connect(self._add_word)
@@ -88,7 +80,6 @@ class KnownDialog(QDialog):
         self.kanji_tab.entry.returnPressed.connect(self._add_kanji)
         self.kanji_tab.remove_button.clicked.connect(self._remove_kanji)
         import_button.clicked.connect(self._import)
-        close_button.clicked.connect(self.accept)
         self.refresh()
 
     def refresh(self) -> None:

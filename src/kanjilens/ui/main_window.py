@@ -36,8 +36,8 @@ from ..reader import Reader, SentenceAnalysis
 from ..text.chars import is_japanese, kanji_in
 from . import detail_html
 from .image_canvas import ImageCanvas, crop
-from .known_dialog import KnownDialog
 from .hover_session import HoverSession
+from .known_panel import KnownPanel
 from .live_session import LiveSession
 from .targets import RegionTarget, WindowTarget
 from .window_picker import AREA_CHOICE, WindowPicker
@@ -49,6 +49,7 @@ log = logging.getLogger(__name__)
 
 WATCH_INTERVAL_MS = 1000
 HIDE_BEFORE_CAPTURE_MS = 250
+DEFAULT_SIZE = (1280, 720)  # wide enough for the whole toolbar
 SCREEN_MARGIN = 8
 TITLE_BAR_PX = 40  # room for the frame Windows adds around the window
 FONT_STEP, FONT_MIN, FONT_MAX = 2, 14, 64
@@ -76,12 +77,11 @@ class MainWindow(QMainWindow):
         self._bg = Background()
         self._analysis: SentenceAnalysis | None = None
         self._overlay: RegionOverlay | None = None
-        self.known_dialog: KnownDialog | None = None
         self._watcher: ScreenshotWatcher | None = None
         self._ocr_generation = 0
         self._region_callback = None
         self.setWindowTitle("KanjiLens")
-        self.resize(1180, 720)
+        self.resize(*DEFAULT_SIZE)
         self._build_ui()
         self._apply_settings()
         self.hotkeyPressed.connect(self.start_capture, Qt.ConnectionType.QueuedConnection)
@@ -133,8 +133,6 @@ class MainWindow(QMainWindow):
         self._action(bar, "A−", lambda: self._font_delta(-FONT_STEP), "Ctrl+-")
         self._action(bar, "A+", lambda: self._font_delta(FONT_STEP), "Ctrl+=")
         bar.addSeparator()
-        self.known_action = self._action(bar, "Known words", self.open_known, "Ctrl+K")
-        self._update_known_count()
         self.top_action = self._action(bar, "Pin on top", self._set_on_top, checkable=True)
 
         self.canvas = ImageCanvas()
@@ -167,6 +165,11 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.addTab(self.word_view, "Word")
         self.tabs.addTab(sentence_tab, "Sentence")
+        self.known_panel = KnownPanel(self.ctx.known)
+        self.known_panel.changed.connect(self.known_changed)
+        self.tabs.addTab(self.known_panel, "Known words")
+        self._update_known_count()
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_known)
         legend = QLabel("  ".join(f'<span style="color:{c}">●</span> N{n}' for n, c in sorted(detail_html.theme.JLPT_COLORS.items(), reverse=True)))
         legend.setObjectName("caption")
         right = QWidget()
@@ -420,7 +423,7 @@ class MainWindow(QMainWindow):
         self._render_sentence()
         selected = self.ruby.selected_index()
         if selected is not None:
-            self.show_word(selected)
+            (self.show_word if focus else self._render_word)(selected)  # the live panel never switches tabs
         if focus:
             self.ruby.setFocus()
         self.analysisChanged.emit()
@@ -437,12 +440,12 @@ class MainWindow(QMainWindow):
         self._reannotate()
         self.hover.refresh_known()
         self._update_known_count()
-        if self.known_dialog is not None:
-            self.known_dialog.refresh()
+        self.known_panel.refresh()
 
     def _update_known_count(self) -> None:
         known = self.ctx.known
-        self.known_action.setText(f"Known words ({len(known.words()) + len(known.kanji())})")
+        count = len(known.words()) + len(known.kanji())
+        self.tabs.setTabText(self.tabs.indexOf(self.known_panel), f"Known words ({count})")
 
     def _reannotate(self) -> None:
         if self._analysis is not None:
@@ -453,18 +456,23 @@ class MainWindow(QMainWindow):
             self._render_sentence()
             self.analysisChanged.emit()
             if selected is not None:
-                self.show_word(selected)
+                self._render_word(selected)
 
     def show_word(self, index: int) -> None:
+        if self._render_word(index):
+            self.tabs.setCurrentWidget(self.word_view)
+
+    def _render_word(self, index: int) -> bool:
+        """Fill the Word tab without bringing it to the front."""
         if self._analysis is None or not 0 <= index < len(self._analysis.words):
-            return
+            return False
         word = self._analysis.words[index].word
         if not word.is_content:
-            return
+            return False
         detail = self.ctx.reader.detail(word)
         known = self.ctx.known
         self.word_view.setHtml(detail_html.word_html(detail, known.is_word_known(word.lemma), set(known.kanji())))
-        self.tabs.setCurrentIndex(0)
+        return True
 
     def toggle_known(self, index: int) -> None:
         if self._analysis is None:
@@ -526,14 +534,8 @@ class MainWindow(QMainWindow):
 
     # --- view options ------------------------------------------------------
     def open_known(self) -> None:
-        """Not modal: it stays usable, and up to date, while words are marked from the game."""
-        if self.known_dialog is None:
-            self.known_dialog = KnownDialog(self.ctx.known, self)
-            self.known_dialog.changed.connect(self.known_changed)
-        self.known_dialog.refresh()
-        self.known_dialog.show()
-        self.known_dialog.raise_()
-        self.known_dialog.activateWindow()
+        self.tabs.setCurrentWidget(self.known_panel)
+        self.known_panel.words_tab.entry.setFocus()
 
     def _toggle_ruby(self, enabled: bool) -> None:
         self.ruby.set_show_ruby(enabled)

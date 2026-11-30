@@ -27,7 +27,8 @@ def build_context() -> AppContext:
         dictionary = None
     known = KnownStore(paths.user_db())
     reader = Reader(default_tokenizer(), known, dictionary)
-    return AppContext(reader=reader, known=known, ocr=ocr.OcrEngine(), settings=config.load())
+    settings = config.load()
+    return AppContext(reader=reader, known=known, ocr=ocr.OcrEngine(settings.use_gpu), settings=settings)
 
 
 APP_ID = "Mizuiro.KanjiLens"

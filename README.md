@@ -22,7 +22,7 @@ git clone https://github.com/mizuiroame/kanji-lens; cd kanji-lens
 powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 ```
 
-This sets up a private Python environment in `%LOCALAPPDATA%\KanjiLens` and installs CPU-only PyTorch. It downloads the dictionary, the JLPT lists, the OCR model (~450 MB) and the translation model, then adds **KanjiLens** to the Start menu. After that, everything runs offline.
+This sets up a private Python environment in `%LOCALAPPDATA%\KanjiLens` and installs PyTorch: the GPU build (~2.5 GB) if you have an NVIDIA card, or the CPU build otherwise (`-Cpu` forces it). It downloads the dictionary, the JLPT lists, the OCR model (~450 MB) and the translation model, then adds **KanjiLens** to the Start menu. After that, everything runs offline.
 
 <details>
 <summary>From source / Linux (experimental)</summary>
@@ -48,7 +48,7 @@ On Linux, `scripts/install-linux.sh` does the same into `~/.local`. Window track
    - the **grammar** of the inflected form,
    - the **whole sentence with furigana**, even across line breaks, with the word highlighted,
    - a machine **translation** of the sentence.
-4. **Ctrl+Alt+K** marks the word under the mouse as known, so its furigana disappears; press it again to unmark it. **Ctrl+Alt+U** always brings the furigana back. The card confirms each one, and **Known words** in the main window lists them.
+4. **Ctrl+Alt+K** marks the word under the mouse as known, so its furigana disappears; press it again to unmark it. **Ctrl+Alt+U** always brings the furigana back. The card confirms each one, and the **Known words** tab of the main window lists them.
 
 How it copes with real games:
 
@@ -64,7 +64,7 @@ How it copes with real games:
 - **Capture** (**Ctrl+Alt+J**). Freeze the screen, drag a box, and read that text in the full reader.
 - **The reader window** shows the text with furigana and has a dictionary panel and a word-by-word sentence breakdown. Click a word to look it up, press **K** to mark it known, and edit OCR mistakes then press **Ctrl+Enter**.
 
-**Known words** are stored by dictionary form, so marking 食べる also hides furigana on 食べなかった and 食べられる. **Known kanji** hide furigana wherever *every* kanji in a reading is known. Import an Anki export or any word list (one per line, or CSV/TSV, first column) with **Known words → Import list…** or:
+**Known words** are stored by dictionary form, so marking 食べる also hides furigana on 食べなかった and 食べられる. **Known kanji** hide furigana wherever *every* kanji in a reading is known. Import an Anki export or any word list (one per line, or CSV/TSV, first column) with **Import list…** in the **Known words** tab or:
 
 ```bash
 kanjilens known import my_anki_words.txt
@@ -93,6 +93,8 @@ Your data lives in `%APPDATA%\kanjilens`, or `~/.local/share/kanjilens` on Linux
 - `user.sqlite` (your known words)
 - `settings.json`
 - `kanjilens.log`
+
+With an NVIDIA GPU a full screen is read in about 0.4 s instead of 2.7 s (RTX 4070), using about 1 GB of video memory. If the game leaves too little, KanjiLens continues on the CPU. Set `use_gpu` to `false` in `settings.json` to always use the CPU.
 
 Hotkeys can be changed in `settings.json` (`hover_hotkey`, `known_hotkey`, `unknown_hotkey`, `hotkey`, `live_hotkey`).
 

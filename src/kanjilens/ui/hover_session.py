@@ -73,7 +73,7 @@ class HoverSession(QObject):
         super().__init__(window)
         self.window = window
         self.detector = detector or TextDetector()
-        self.tracker = SceneTracker(self.detector, window.ctx.ocr.read_line)
+        self.tracker = SceneTracker(self.detector, window.ctx.ocr.read_line, read_lines=window.ctx.ocr.read_lines)
         self.target: Target | None = None
         self.card = HoverCard()
         self.highlight = WordHighlight()
@@ -148,6 +148,7 @@ class HoverSession(QObject):
     def _on_model_ready(self, session: int) -> None:
         if session == self._session and self._starting:
             self._model_ready = True
+            self.window.status(f"Text reader running on {self.window.ctx.ocr.device}", 6000)
             self._update_loading()
 
     def _on_model_failed(self, session: int, message: str) -> None:

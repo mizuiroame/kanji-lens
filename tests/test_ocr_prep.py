@@ -60,28 +60,28 @@ def test_blank_image_has_no_pieces():
     assert split_lines(Image.new("RGB", (50, 50), "white")) == []
 
 
-class _FakeModel:
+class _FakeEngine(OcrEngine):
     def __init__(self):
+        super().__init__()
+        self._model = object()
         self.sizes = []
 
-    def __call__(self, image):
-        self.sizes.append(image.size)
-        return f"行 {len(self.sizes)}"
+    def _infer(self, model, pieces):
+        self.sizes += [piece.size for piece in pieces]
+        return [f"行{i}" for i, _ in enumerate(pieces, 1)]
 
 
-def test_engine_reads_each_line_and_strips_whitespace():
-    engine = OcrEngine()
-    engine._model = _FakeModel()
+def test_engine_reads_each_line_in_order():
+    engine = _FakeEngine()
     img = blocks((400, 160), [(20, 20, 300, 50), (20, 90, 200, 120)], bg=255, fg=0)
     assert engine.read(img.convert("RGB")) == "行1行2"
     assert engine.read(Image.new("RGB", (2, 2))) == ""
 
 
 def test_engine_falls_back_to_whole_image_when_no_lines_found():
-    engine = OcrEngine()
-    engine._model = _FakeModel()
+    engine = _FakeEngine()
     assert engine.read(Image.new("RGB", (50, 50), "white")) == "行1"
-    assert engine._model.sizes == [(50, 50)]
+    assert engine.sizes == [(50, 50)]
     assert np.asarray(Image.new("L", (1, 1))).shape == (1, 1)
 
 

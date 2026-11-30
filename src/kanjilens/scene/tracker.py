@@ -30,6 +30,7 @@ CACHE_LIMIT = 256
 CROP_PAD_FRACTION = 0.12  # pad crops so glyph edges aren't clipped
 
 LineReader = Callable[[Image.Image, bool], str]
+LinesReader = Callable[[list[tuple[Image.Image, bool]]], list[str]]
 
 
 class Detector(Protocol):
@@ -147,9 +148,10 @@ class _Cached:
 
 
 class SceneTracker:
-    def __init__(self, detector: Detector, read_line: LineReader, stable_ticks: int = 1) -> None:
+    def __init__(self, detector: Detector, read_line: LineReader, stable_ticks: int = 1, read_lines: LinesReader | None = None) -> None:
         self._detector = detector
         self._read_line = read_line
+        self._read_lines = read_lines  # optional: several lines in one call
         self._stable_ticks = stable_ticks
         self._pending: list[Box] | None = None
         self._stable = 0
@@ -177,10 +179,27 @@ class SceneTracker:
         if cached is not None:
             return cached
         text = self._read_line(crop, box.vertical)
+        self._remember(box, thumb, text)
+        return text
+
+    def _remember(self, box: Box, thumb: np.ndarray, text: str) -> None:
         self.ocr_calls += 1
         self._cache.append(_Cached(box, thumb, text))
         del self._cache[:-CACHE_LIMIT]
-        return text
+
+    def _read_all(self, image: Image.Image, boxes: list[Box]) -> list[str]:
+        if self._read_lines is None:
+            return [self._read(image, box) for box in boxes]
+        crops = [crop_line(image, box) for box in boxes]
+        thumbs = [line_thumbnail(crop, box.vertical) for crop, box in zip(crops, boxes)]
+        known = [self._lookup(box, thumb) for box, thumb in zip(boxes, thumbs)]
+        new = [i for i, text in enumerate(known) if text is None]
+        if not new:
+            return known
+        read = dict(zip(new, self._read_lines([(crops[i], boxes[i].vertical) for i in new])))
+        for i, text in read.items():
+            self._remember(boxes[i], thumbs[i], text)
+        return [read.get(i, text) for i, text in enumerate(known)]
 
     def _orphans(self, image: Image.Image, lines: list[TextLine]) -> list[TextLine]:
         """Lines the detector misses: a lone character wrapped onto its own line.
@@ -221,7 +240,7 @@ class SceneTracker:
             self._stable += 1
         if self._stable < self._stable_ticks:
             return None
-        lines = [TextLine(box, self._read(image, box)) for box in boxes]
+        lines = [TextLine(box, text) for box, text in zip(boxes, self._read_all(image, boxes))]
         # Menus, HUD numbers and Latin UI text aren't what we're here for.
         lines = [line for line in lines if is_japanese(line.text)]
         lines = lines + self._orphans(image, lines)
