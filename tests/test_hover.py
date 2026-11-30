@@ -337,3 +337,152 @@ def test_confirmation_banner_only_on_the_marked_word(window, monkeypatch):
     point_at(monkeypatch, window, TEXT.index("日"))  # another word, within the banner time
     header = window.hover.card.header.text()
     assert "日本" in header and "marked as known" not in header and "行く" not in header
+
+
+TWO_LINES = ("電話を手掛かりにここを", "訪れた人の名前を思い出す")
+
+
+def _two_line_scene(window):
+    """Two lines of one paragraph, 電話 and 名前 already known before hovering."""
+    boxes = [Box(100, 100, 650, 150), Box(100, 200, 700, 250)]
+    texts = iter(TWO_LINES)
+    window.hover.tracker._detector = FakeDetector(boxes)
+    window.hover.tracker._read_line = lambda crop, vertical=False: next(texts)
+    for lemma in ("電話", "名前"):
+        window.ctx.known.add_word(lemma)
+    window.hover.start(FakeTarget())
+    settle(window)
+
+
+def _hover_word(window, monkeypatch, surface):
+    frame = window.hover._frame
+    paragraph = frame.scene.paragraphs[0]
+    start = paragraph.text.index(surface)
+    pos = window.hover._to_global(frame, paragraph.span_boxes(start, start + 1)[0]).center()
+    monkeypatch.setattr("kanjilens.ui.hover_session.QCursor.pos", staticmethod(lambda: pos))
+    window.hover.track_cursor()
+    return window.hover.card.header.text()
+
+
+def test_known_words_do_not_capture_the_hover_of_other_words(window, monkeypatch):
+    _two_line_scene(window)
+    for surface, lemma, is_known in [
+        ("電話", "電話", True), ("手掛", "手掛かり", False), ("訪れ", "訪れる", False),
+        ("名前", "名前", True), ("思い", "思い出す", False), ("電話", "電話", True), ("人", "人", False),
+    ]:
+        header = _hover_word(window, monkeypatch, surface)
+        assert f">{lemma}</span>" in header
+        assert ("✓ KNOWN" in header) == is_known
+
+
+def test_failed_card_hides_the_previous_word_and_recovers(window, monkeypatch):
+    _two_line_scene(window)
+    _hover_word(window, monkeypatch, "電話")
+    detail, calls = window.ctx.reader.detail, []
+    monkeypatch.setattr(window.ctx.reader, "detail", lambda word: calls.append(word) or 1 / 0)
+    for _ in range(3):
+        _hover_word(window, monkeypatch, "訪れ")
+    assert len(calls) == 1  # not once per cursor tick
+    assert not window.hover.card.isVisible()  # 電話 is not left up over 訪れた
+    window.hover.mark_hovered(False)  # the hotkey must not act on a word that isn't shown
+    assert window.ctx.known.is_word_known("電話")
+    monkeypatch.setattr(window.ctx.reader, "detail", detail)
+    _hover_word(window, monkeypatch, "電話")
+    assert "訪れる" in _hover_word(window, monkeypatch, "訪れ")
+    assert window.hover.card.isVisible()
+
+
+def test_every_shown_word_is_logged_for_diagnosis(window, monkeypatch, caplog):
+    _two_line_scene(window)
+    with caplog.at_level("INFO", logger="kanjilens.ui.hover_session"):
+        _hover_word(window, monkeypatch, "訪れ")
+    assert "hover show: lemma=訪れる" in caplog.text
+
+
+class _SecondMonitor:
+    GEOMETRY = QRect(1920, 0, 1920, 1080)
+
+    @classmethod
+    def screenAt(cls, point):  # noqa: N802
+        return cls if cls.GEOMETRY.contains(point) else None
+
+    @classmethod
+    def availableGeometry(cls):  # noqa: N802
+        return cls.GEOMETRY
+
+
+@pytest.mark.parametrize("cursor", [QPoint(2400, 300), QPoint(3800, 300), QPoint(2400, 1060), QPoint(1925, 5)])
+def test_card_stays_on_the_monitor_the_cursor_is_on(window, monkeypatch, cursor):
+    monkeypatch.setattr("kanjilens.ui.targets.QGuiApplication", _SecondMonitor)
+    card = window.hover.card
+    card.show_near(cursor)
+    placed = card.geometry()
+    card.hide()
+    assert _SecondMonitor.GEOMETRY.contains(placed)
+    assert not placed.contains(cursor)  # never on top of the word being read
+
+
+LONG_TRANSLATION = "a fairly long machine translation that needs several lines in the card " * 4
+
+
+def test_card_can_always_shrink_and_never_cuts_its_text(window):
+    """Windows refuses to make a window smaller than its minimum. The card kept the
+    minimum of its tallest content, so after shrinking once Qt and Windows disagreed
+    on the size and nothing drawn afterwards reached the screen."""
+    card = window.hover.card
+    words = window.ctx.reader.annotate(TEXT)
+    banner = "<div style='font-size:13pt'>✓ marked as known</div>"
+    for header, translation in [("word", "short"), (banner + "word<br>" * 12, LONG_TRANSLATION), ("word", "short")]:
+        card.show_word(header, words, 0, translation, "footer")
+        card.show_near(QPoint(10, 10))
+        QApplication.processEvents()
+        assert card.minimumHeight() == 0
+        assert card.height() == card.layout().totalHeightForWidth(card.width())
+        assert card.translation.height() >= card.translation.heightForWidth(card.translation.width())
+        assert card.header.geometry().bottom() <= card.footer.geometry().top()
+    card.hide()
+
+
+def test_known_hotkey_marks_and_unmarks(window, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("kanjilens.ui.hover_session.time.monotonic", lambda: clock[0])
+    _two_line_scene(window)
+    _hover_word(window, monkeypatch, "訪れ")
+    for expected in (True, False, True):
+        window.knownHotkeyPressed.emit()
+        QApplication.processEvents()
+        assert window.ctx.known.is_word_known("訪れる") == expected
+        clock[0] += 1
+
+
+def test_known_hotkey_double_press_counts_once(window, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("kanjilens.ui.hover_session.time.monotonic", lambda: clock[0])
+    _two_line_scene(window)
+    _hover_word(window, monkeypatch, "訪れ")
+    window.hover.known_hotkey()
+    clock[0] += 0.2  # a real bounce seen in the log: 198 ms
+    window.hover.known_hotkey()
+    assert window.ctx.known.is_word_known("訪れる")
+    _hover_word(window, monkeypatch, "思い")
+    window.hover.known_hotkey()  # another word is a new press, not a bounce
+    assert window.ctx.known.is_word_known("思い出す")
+
+
+def test_known_words_show_up_in_the_app_while_the_list_is_open(window, monkeypatch):
+    before = len(window.ctx.known.words())
+    _two_line_scene(window)
+    window.open_known()
+    _hover_word(window, monkeypatch, "訪れ")
+    window.hover.known_hotkey()
+    tab = window.known_dialog.words_tab
+    assert "訪れる" in [tab.list.item(i).text() for i in range(tab.list.count())]
+    assert f"({before + 3})" in window.known_action.text()
+    window.known_dialog.close()
+
+
+def test_main_window_opens_fully_inside_the_primary_screen(window):
+    window.place_on_screen()
+    available = QApplication.primaryScreen().availableGeometry()
+    assert available.contains(window.geometry())
+    assert window.y() > available.top()  # title bar reachable

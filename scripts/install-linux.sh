@@ -41,12 +41,15 @@ SETUP_ARGS=()
 echo ">> Pre-downloading the OCR model (~450 MB, one time)"
 "$PY" -c "from kanjilens.ocr import OcrEngine; OcrEngine().warm_up()"
 
+cp "$REPO_DIR/src/kanjilens/assets/kanjilens.png" "$APP_DIR/kanjilens.png"
+
 cat > "$DESKTOP_DIR/kanjilens.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=KanjiLens
 Comment=Read Japanese in games: OCR, furigana, dictionary, JLPT
 Exec=$BIN_DIR/kanjilens
+Icon=$APP_DIR/kanjilens.png
 Terminal=false
 Categories=Education;Languages;
 Keywords=japanese;ocr;furigana;dictionary;

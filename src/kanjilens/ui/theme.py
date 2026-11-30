@@ -6,7 +6,11 @@ text; JLPT levels shown as a quiet underline ramp (easy = cool, hard = warm).
 
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QFont, QFontDatabase
+from pathlib import Path
+
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon
+
+ASSETS = Path(__file__).resolve().parent.parent / "assets"
 
 INK = "#14141a"  # window background
 INK_RAISED = "#1d1d26"  # panels
@@ -50,6 +54,10 @@ def japanese_font(point_size: int) -> QFont:
     font = QFont(_first_available(_JP_FONT_CANDIDATES))
     font.setPointSize(point_size)
     return font
+
+
+def app_icon() -> QIcon:
+    return QIcon(str(ASSETS / "kanjilens.ico"))
 
 
 def ui_font_family() -> str:

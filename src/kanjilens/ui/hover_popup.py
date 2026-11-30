@@ -8,13 +8,14 @@ reads its own popups.
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QPainter, QPen, QScreen
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLayout, QVBoxLayout, QWidget
 
 from ..annotate import AnnotatedWord
 from ..capture import screen as screen_capture
 from . import theme
 from .ruby_view import RubyView
+from .targets import screen_for
 
 CARD_WIDTH = 940
 WORD_COLUMN_PX = 290
@@ -25,7 +26,7 @@ SENTENCE_RUBY_SCALE = 0.65  # furigana big enough to read at a glance (13pt)
 SENTENCE_MIN_RUBY_PT = 13.0
 UNDERLINE_PX = 3
 
-_OVERLAY_FLAGS = (
+OVERLAY_FLAGS = (
     Qt.WindowType.FramelessWindowHint
     | Qt.WindowType.WindowStaysOnTopHint
     | Qt.WindowType.Tool
@@ -34,10 +35,20 @@ _OVERLAY_FLAGS = (
 )
 
 
-def _make_passive(widget: QWidget) -> None:
+def make_passive(widget: QWidget) -> None:
     widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     widget.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
     widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+
+def go_to_screen(widget: QWidget, point: QPoint) -> QScreen:
+    """Hand an overlay over to the screen ``point`` is on, before it is placed there."""
+    target = screen_for(point)
+    if isinstance(target, QScreen) and target is not widget.screen():
+        # Changing scale (100% -> 150%) while visible leaves the wrong size behind.
+        widget.hide()
+        widget.setScreen(target)
+    return target
 
 
 class HoverCard(QWidget):
@@ -46,8 +57,8 @@ class HoverCard(QWidget):
     with readable furigana and its translation."""
 
     def __init__(self) -> None:
-        super().__init__(None, _OVERLAY_FLAGS)
-        _make_passive(self)
+        super().__init__(None, OVERLAY_FLAGS)
+        make_passive(self)
         self.setWindowTitle("KanjiLens hover")
         self.setStyleSheet(f"QWidget {{ background: transparent; color: {theme.PAPER}; }}"
                            f"QLabel#caption {{ color: {theme.PAPER_DIM}; font-size: 8.5pt; letter-spacing: 1px; }}")
@@ -85,11 +96,14 @@ class HoverCard(QWidget):
         self.footer = QLabel(textFormat=Qt.TextFormat.RichText)
         self.footer.setObjectName("caption")
         layout = QVBoxLayout(self)
+        # Windows refuses to shrink a window below its minimum size. If the layout sets one, it
+        # lags behind the content: Qt and Windows end up with different sizes and everything
+        # drawn from then on is lost (the card stayed frozen on an earlier word).
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         layout.setContentsMargins(16, 12, 16, 10)
         layout.setSpacing(6)
         layout.addLayout(columns)
         layout.addWidget(self.footer)
-        self.setFixedWidth(CARD_WIDTH)
         self._excluded = False
 
     def show_word(self, header_html: str, sentence_words: list[AnnotatedWord], highlight: int | None,
@@ -97,7 +111,7 @@ class HoverCard(QWidget):
         self.header.setText(header_html)
         self.sentence.set_words(sentence_words)
         self.sentence.select(highlight)
-        self.set_translation(translation)
+        self.translation.setText(translation)
         self.footer.setText(footer)
         self._fit()
 
@@ -107,10 +121,13 @@ class HoverCard(QWidget):
 
     def _fit(self) -> None:
         self.layout().activate()
-        self.resize(CARD_WIDTH, self.layout().minimumSize().height())
+        self.resize(CARD_WIDTH, self.layout().totalHeightForWidth(CARD_WIDTH))
 
     def show_near(self, cursor: QPoint) -> None:
-        screen = self.screen().availableGeometry() if self.screen() else QRect(0, 0, 1920, 1080)
+        target = go_to_screen(self, cursor)
+        if not self.isVisible():
+            self._fit()  # the position below depends on the size
+        screen = target.availableGeometry()
         pos = cursor + CURSOR_OFFSET
         if pos.x() + self.width() > screen.right():
             pos.setX(cursor.x() - self.width() - CURSOR_OFFSET.x())
@@ -119,6 +136,7 @@ class HoverCard(QWidget):
         self.move(max(screen.left(), pos.x()), max(screen.top(), pos.y()))
         if not self.isVisible():
             self.show()
+            self._fit()
             if not self._excluded:
                 self._excluded = screen_capture.exclude_from_capture(int(self.winId()))
 
@@ -136,8 +154,8 @@ class WordHighlight(QWidget):
     """Underlines the hovered word directly on the game, across line breaks."""
 
     def __init__(self) -> None:
-        super().__init__(None, _OVERLAY_FLAGS)
-        _make_passive(self)
+        super().__init__(None, OVERLAY_FLAGS)
+        make_passive(self)
         self.setWindowTitle("KanjiLens highlight")
         self._rects: list[QRect] = []
         self._excluded = False

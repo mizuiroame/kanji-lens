@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -49,6 +49,8 @@ log = logging.getLogger(__name__)
 
 WATCH_INTERVAL_MS = 1000
 HIDE_BEFORE_CAPTURE_MS = 250
+SCREEN_MARGIN = 8
+TITLE_BAR_PX = 40  # room for the frame Windows adds around the window
 FONT_STEP, FONT_MIN, FONT_MAX = 2, 14, 64
 
 
@@ -74,6 +76,7 @@ class MainWindow(QMainWindow):
         self._bg = Background()
         self._analysis: SentenceAnalysis | None = None
         self._overlay: RegionOverlay | None = None
+        self.known_dialog: KnownDialog | None = None
         self._watcher: ScreenshotWatcher | None = None
         self._ocr_generation = 0
         self._region_callback = None
@@ -87,12 +90,23 @@ class MainWindow(QMainWindow):
         self.hover = HoverSession(self)
         self.hover.stateChanged.connect(self._on_hover_state)
         self.hoverHotkeyPressed.connect(self.toggle_hover, Qt.ConnectionType.QueuedConnection)
-        self.knownHotkeyPressed.connect(lambda: self.hover.mark_hovered(True), Qt.ConnectionType.QueuedConnection)
+        self.knownHotkeyPressed.connect(self.hover.known_hotkey, Qt.ConnectionType.QueuedConnection)
         self.unknownHotkeyPressed.connect(lambda: self.hover.mark_hovered(False), Qt.ConnectionType.QueuedConnection)
         self._watch_timer = QTimer(self, interval=WATCH_INTERVAL_MS, timeout=self._poll_screenshots)
         self._set_watching(ctx.settings.watch_screenshots)
         if not ctx.reader.has_dictionary:
             self.status("Dictionary not installed — run `kanjilens setup` for definitions and JLPT levels.")
+
+    def place_on_screen(self) -> None:
+        """Centre on the primary screen. Left to the system, with monitors at different
+        scales the window could open with its title bar above the screen."""
+        area = QGuiApplication.primaryScreen().availableGeometry().adjusted(
+            SCREEN_MARGIN, SCREEN_MARGIN + TITLE_BAR_PX, -SCREEN_MARGIN, -SCREEN_MARGIN)
+        size = self.size().boundedTo(area.size()).expandedTo(self.minimumSizeHint())
+        frame = QRect(QPoint(0, 0), size)
+        frame.moveCenter(area.center())
+        frame.moveTo(max(frame.x(), area.x()), max(frame.y(), area.y()))
+        self.setGeometry(frame)
 
     @property
     def background(self) -> Background:
@@ -119,7 +133,8 @@ class MainWindow(QMainWindow):
         self._action(bar, "A−", lambda: self._font_delta(-FONT_STEP), "Ctrl+-")
         self._action(bar, "A+", lambda: self._font_delta(FONT_STEP), "Ctrl+=")
         bar.addSeparator()
-        self._action(bar, "Known words", self.open_known, "Ctrl+K")
+        self.known_action = self._action(bar, "Known words", self.open_known, "Ctrl+K")
+        self._update_known_count()
         self.top_action = self._action(bar, "Pin on top", self._set_on_top, checkable=True)
 
         self.canvas = ImageCanvas()
@@ -421,6 +436,13 @@ class MainWindow(QMainWindow):
         """Known words/kanji changed (from any view): refresh the reader AND the hover card."""
         self._reannotate()
         self.hover.refresh_known()
+        self._update_known_count()
+        if self.known_dialog is not None:
+            self.known_dialog.refresh()
+
+    def _update_known_count(self) -> None:
+        known = self.ctx.known
+        self.known_action.setText(f"Known words ({len(known.words()) + len(known.kanji())})")
 
     def _reannotate(self) -> None:
         if self._analysis is not None:
@@ -504,9 +526,14 @@ class MainWindow(QMainWindow):
 
     # --- view options ------------------------------------------------------
     def open_known(self) -> None:
-        dialog = KnownDialog(self.ctx.known, self)
-        dialog.changed.connect(self.known_changed)
-        dialog.exec()
+        """Not modal: it stays usable, and up to date, while words are marked from the game."""
+        if self.known_dialog is None:
+            self.known_dialog = KnownDialog(self.ctx.known, self)
+            self.known_dialog.changed.connect(self.known_changed)
+        self.known_dialog.refresh()
+        self.known_dialog.show()
+        self.known_dialog.raise_()
+        self.known_dialog.activateWindow()
 
     def _toggle_ruby(self, enabled: bool) -> None:
         self.ruby.set_show_ruby(enabled)

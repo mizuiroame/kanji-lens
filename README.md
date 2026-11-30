@@ -48,7 +48,7 @@ On Linux, `scripts/install-linux.sh` does the same into `~/.local`. Window track
    - the **grammar** of the inflected form,
    - the **whole sentence with furigana**, even across line breaks, with the word highlighted,
    - a machine **translation** of the sentence.
-4. **Ctrl+Alt+K** marks the word under the mouse as known, so its furigana disappears. **Ctrl+Alt+U** brings the furigana back. The card confirms each one.
+4. **Ctrl+Alt+K** marks the word under the mouse as known, so its furigana disappears; press it again to unmark it. **Ctrl+Alt+U** always brings the furigana back. The card confirms each one, and **Known words** in the main window lists them.
 
 How it copes with real games:
 
@@ -101,7 +101,7 @@ Hotkeys can be changed in `settings.json` (`hover_hotkey`, `known_hotkey`, `unkn
 - **Translation is machine translation of modest quality.** Small offline models struggle with literary Japanese. Use the word meanings and the sentence breakdown to really understand a line.
 - **Readings come from the dictionary**, so a name with a special reading in a story shows the common reading.
 - **JLPT levels are approximate.** There have been no official vocabulary lists since 2010, so these come from the community lists (Jonathan Waller / tanos.co.uk).
-- **The first read of a screen takes a few seconds** while the OCR model loads.
+- **The first read of a screen takes a few seconds** while the OCR model loads. A small notice over the game says so.
 
 ## Development
 

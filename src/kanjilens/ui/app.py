@@ -30,6 +30,7 @@ def build_context() -> AppContext:
     return AppContext(reader=reader, known=known, ocr=ocr.OcrEngine(), settings=config.load())
 
 
+APP_ID = "Mizuiro.KanjiLens"
 LOG_BYTES = 2_000_000
 
 
@@ -64,11 +65,22 @@ def _setup_diagnostics() -> None:
         sys.stdout = sys.stderr
 
 
+def _claim_taskbar_identity() -> None:
+    """Without its own id, Windows groups the window under python.exe and shows Python's icon."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+
+
 def run(initial_command: str | None = None) -> int:
     _setup_diagnostics()
+    _claim_taskbar_identity()
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("KanjiLens")
     app.setDesktopFileName("io.github.kanjilens")
+    app.setWindowIcon(theme.app_icon())
     app.setStyleSheet(theme.stylesheet())
 
     if ipc.send(initial_command or "show"):
@@ -93,6 +105,7 @@ def run(initial_command: str | None = None) -> int:
     app.aboutToQuit.connect(hotkeys.stop)
     app.aboutToQuit.connect(lambda: _shutdown(window))
 
+    window.place_on_screen()
     window.show()
     if initial_command:
         _dispatch(window, initial_command)

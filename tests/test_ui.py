@@ -26,6 +26,7 @@ def qapp():
 class FakeOcr(ocr.OcrEngine):
     def __init__(self, text="映画を見た"):
         super().__init__()
+        self._model = object()  # counts as loaded: hover must not load the real one
         self.text = text
         self.calls = []
 

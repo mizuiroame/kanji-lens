@@ -25,6 +25,7 @@ from ..scene.layout import Paragraph, Scene, sentence_span
 from ..scene.tracker import SceneTracker
 from . import detail_html, theme
 from .hover_popup import HoverCard, WordHighlight
+from .loading_overlay import LoadingOverlay
 from .targets import Target
 
 if TYPE_CHECKING:
@@ -32,14 +33,22 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+CAPTURE_EXCLUSION = sys.platform == "win32"
 SCAN_INTERVAL_MS = 500
 CURSOR_INTERVAL_MS = 50
 HIDE_GRACE_MS = 350
 TRANSLATION_CACHE = 200
 FLASH_SECONDS = 1.8
 RECENT_HOVER_SECONDS = 3.0
-FOOTER_HINT = "Ctrl+Alt+K mark known · Ctrl+Alt+U furigana back · Ctrl+Alt+H hover off"
+BOUNCE_SECONDS = 0.4  # two presses on one word closer than this are one press
+FOOTER_HINT = "Ctrl+Alt+K known / not known · Ctrl+Alt+U furigana back · Ctrl+Alt+H hover off"
 TRANSLATING = "translating…"
+LOADING_MODEL = "Loading the text reader…"
+READING_SCREEN = "Reading the screen…"
+NO_TEXT_YET = "No Japanese text found yet — it will be read when it appears"
+SCANS_WITHOUT_TEXT = 8  # after this many finished scans (~4 s), stop saying "reading"
+LOADING_NOTICE_MS = 3500  # how long the last message stays
+MAX_NOTICE_CHARS = 90
 TRANSLATION_NOT_INSTALLED = "Offline translation not installed — run: kanjilens setup --translation"
 
 
@@ -68,9 +77,15 @@ class HoverSession(QObject):
         self.target: Target | None = None
         self.card = HoverCard()
         self.highlight = WordHighlight()
+        self.loading = LoadingOverlay()
+        self._starting = False  # between start() and the first text
+        self._model_ready = False
+        self._empty_scans = 0
+        self._session = 0  # results of an earlier start() are ignored
         self._frame: _Frame | None = None
         self._busy = False
         self._hovered: _Hovered | None = None
+        self._failed: _Hovered | None = None  # word whose card couldn't be drawn: don't retry every tick
         self._hovered_lemma: str | None = None
         self._annotated: dict[str, list[AnnotatedWord]] = {}
         self._translations: dict[str, str] = {}
@@ -81,9 +96,11 @@ class HoverSession(QObject):
         self._flash_until = 0.0
         self._hovered_at = 0.0
         self._last_shown = None
+        self._last_press: tuple[str | None, float] = (None, 0.0)
         self._translation_missing = False
         self._scan = QTimer(self, interval=SCAN_INTERVAL_MS, timeout=self.scan)
         self._cursor = QTimer(self, interval=CURSOR_INTERVAL_MS, timeout=self.track_cursor)
+        self._hide_notice = QTimer(self, singleShot=True, interval=LOADING_NOTICE_MS, timeout=self.loading.hide)
         self._hide = QTimer(self, singleShot=True, interval=HIDE_GRACE_MS, timeout=self._hide_card)
 
     @property
@@ -99,10 +116,12 @@ class HoverSession(QObject):
         self._cursor.start()
         self.window.status(f"Hover mode on: {target.label[:60]} — point at Japanese text", 6000)
         self.stateChanged.emit(True)
+        self._begin_loading()
         self.scan()
 
     def stop(self) -> None:
         was_active = self.target is not None
+        self._end_loading()
         self._scan.stop()
         self._cursor.stop()
         self.target = None
@@ -112,12 +131,67 @@ class HoverSession(QObject):
         if was_active:
             self.stateChanged.emit(False)
 
+    # --- loading notice ----------------------------------------------------------
+    def _begin_loading(self) -> None:
+        self._session += 1
+        session = self._session
+        self._starting, self._empty_scans = True, 0
+        self._model_ready = self.window.ctx.ocr.loaded
+        self._update_loading()
+        if not self._model_ready:
+            self.window.background.run(
+                self.window.ctx.ocr.warm_up,
+                lambda _: self._on_model_ready(session),
+                lambda message: self._on_model_failed(session, message),
+            )
+
+    def _on_model_ready(self, session: int) -> None:
+        if session == self._session and self._starting:
+            self._model_ready = True
+            self._update_loading()
+
+    def _on_model_failed(self, session: int, message: str) -> None:
+        if session == self._session and self._starting:
+            self._finish_loading(f"Could not load the text reader: {message}")
+
+    def _update_loading(self) -> None:
+        """Show the current step over the game; follows it and hides while it's minimised."""
+        if not self._starting or self.target is None:
+            return
+        rect = self.target.rect()
+        if rect is None or (self._model_ready and not CAPTURE_EXCLUSION):  # the latter: make way for the scan
+            self.loading.hide()
+            return
+        self.loading.show_message(READING_SCREEN if self._model_ready else LOADING_MODEL, rect)
+
+    def _finish_loading(self, last_message: str) -> None:
+        self._starting = False
+        rect = self.target.rect() if self.target is not None else None
+        if rect is None:
+            self.loading.hide()
+            return
+        self.loading.show_message(last_message[:MAX_NOTICE_CHARS], rect, busy=False)
+        self._hide_notice.start()
+
+    def _end_loading(self) -> None:
+        self._starting = False
+        self._hide_notice.stop()
+        self.loading.hide()
+
+    def _count_empty_scan(self) -> None:
+        if not (self._starting and self._model_ready):
+            return
+        self._empty_scans += 1
+        if self._empty_scans >= SCANS_WITHOUT_TEXT:
+            self._finish_loading(NO_TEXT_YET)
+
     # --- scanning --------------------------------------------------------------
     def _can_capture_now(self) -> bool:
-        # Without capture exclusion (X11) our card would end up in the frame.
-        return sys.platform == "win32" or not self.card.isVisible()
+        # Without capture exclusion (X11) our own overlays would end up in the frame.
+        return CAPTURE_EXCLUSION or not (self.card.isVisible() or self.loading.isVisible())
 
     def scan(self) -> None:
+        self._update_loading()
         if self.target is None or self._busy or not self._can_capture_now():
             return
         rect = self.target.rect()
@@ -128,17 +202,36 @@ class HoverSession(QObject):
             return
         scale = image.width / max(rect.width(), 1)
         self._busy = True
-        self.window.background.run(lambda: self.tracker.update(image), lambda scene: self._on_scene(scene, rect, scale), self._on_scan_error)
+        session = self._session
+        self.window.background.run(
+            lambda: self.tracker.update(image),
+            lambda scene: self._on_scene(scene, rect, scale) if self._is_current(session) else None,
+            lambda message: self._on_scan_error(message) if self._is_current(session) else None,
+        )
+
+    def _is_current(self, session: int) -> bool:
+        """False for a scan of a window chosen earlier; its text must not reach this session."""
+        if session == self._session:
+            return True
+        self._busy = False
+        self.tracker.reset()  # it remembered the old text as already announced
+        return False
 
     def _on_scene(self, scene: Scene | None, rect: QRect, scale: float) -> None:
         self._busy = False
         if scene is None:
+            self._count_empty_scan()
             if self._frame is not None:  # same text; just follow the window if it moved
                 self._frame = _Frame(self._frame.scene, rect, scale)
             return
         same_text = self._frame is not None and self._frame.scene.text_signature == scene.text_signature
         self._frame = _Frame(scene, rect, scale)
+        if scene.lines:
+            self._end_loading()
+        else:
+            self._count_empty_scan()
         self._hovered = None  # positions changed: re-resolve the word under the mouse
+        self._failed = None
         if same_text:
             return  # only moved: keep annotations, don't announce
         self._annotated.clear()
@@ -147,6 +240,8 @@ class HoverSession(QObject):
 
     def _on_scan_error(self, message: str) -> None:
         self._busy = False
+        if self._starting:
+            self._finish_loading(f"Could not read the screen: {message}")
         self.window.status(f"Hover scan failed: {message}")
 
     # --- cursor ------------------------------------------------------------------
@@ -177,9 +272,19 @@ class HoverSession(QObject):
         self._hide.stop()
         start, end = spans[index]
         hovered = _Hovered(hit.paragraph.text, start, end)
+        if hovered == self._failed:
+            return
         if hovered != self._hovered:
+            try:
+                self._show(frame, hit.paragraph, words, spans, index, pos)
+            except Exception:  # never leave the previous word's card up as if it were this one
+                log.exception("could not show %r", words[index].word.surface)
+                self._hide_card()
+                self._hovered_lemma = None
+                self._failed = hovered
+                return
             self._hovered = hovered
-            self._show(frame, hit.paragraph, words, spans, index, pos)
+            self._failed = None
         else:
             self.card.show_near(pos)
 
@@ -204,6 +309,12 @@ class HoverSession(QObject):
         )
         self.card.show_near(pos)
         boxes = paragraph.span_boxes(*spans[index])
+        # With the user's report this tells a wrong lookup from a card that wasn't repainted.
+        log.info(
+            "hover show: lemma=%s known=%s span=%s cursor=%s window=%s scale=%.3f boxes=%s",
+            word.lemma, known, spans[index], pos.toTuple(), frame.rect.getRect(), frame.scale,
+            [(b.x0, b.y0, b.x1, b.y1) for b in boxes],
+        )
         self.highlight.show_rects([self._to_global(frame, b) for b in boxes])
 
     @staticmethod
@@ -267,9 +378,7 @@ class HoverSession(QObject):
         return ""
 
     def mark_hovered(self, known: bool) -> None:
-        """Ctrl+Alt+K = known, Ctrl+Alt+U = not known. Idempotent on purpose:
-        a toggle flipped back and forth on repeated presses, which made the
-        card jump between two layouts ("vibrate") and left words in a random state."""
+        """Set the hovered word's state (Ctrl+Alt+U = not known); repeating it changes nothing."""
         lemma = self._hovered_lemma
         recent = self._recently_hovered()
         log.info("mark hotkey: known=%s lemma=%s card_visible=%s recent=%s", known, lemma, self.card.isVisible(), recent)
@@ -292,7 +401,16 @@ class HoverSession(QObject):
         else:
             self.refresh_known()  # just (re)show the confirmation, nothing else moves
 
-    def toggle_known_hovered(self) -> None:  # kept for the reader's K key semantics / tests
+    def known_hotkey(self) -> None:
+        """Ctrl+Alt+K: mark, or unmark if already known. A key bounce must not undo it."""
+        now = time.monotonic()
+        lemma, pressed_at = self._last_press
+        if lemma == self._hovered_lemma and now - pressed_at < BOUNCE_SECONDS:
+            return
+        self._last_press = (self._hovered_lemma, now)
+        self.toggle_known_hovered()
+
+    def toggle_known_hovered(self) -> None:
         lemma = self._hovered_lemma
         self.mark_hovered(not (lemma and self.window.ctx.known.is_word_known(lemma)))
 
@@ -319,8 +437,8 @@ class HoverSession(QObject):
             self._hovered = None
             return
         self._hide.stop()
-        self._hovered = _Hovered(paragraph.text, *spans[index])
         self._show(self._frame, paragraph, words, spans, index, pos)
+        self._hovered = _Hovered(paragraph.text, *spans[index])
 
     def _recently_hovered(self) -> bool:
         return time.monotonic() - self._hovered_at < RECENT_HOVER_SECONDS

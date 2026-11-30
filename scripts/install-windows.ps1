@@ -35,11 +35,14 @@ Write-Host ">> Creating Start menu shortcuts"
 $Programs = [Environment]::GetFolderPath("Programs")
 $Shell = New-Object -ComObject WScript.Shell
 $Pythonw = Join-Path $Venv "Scripts\pythonw.exe"
+$Icon = Join-Path $AppDir "kanjilens.ico"
+Copy-Item (Join-Path $Repo "src\kanjilens\assets\kanjilens.ico") $Icon -Force
 foreach ($item in @(@("KanjiLens", "-m kanjilens"), @("KanjiLens Capture", "-m kanjilens capture"))) {
     $Link = $Shell.CreateShortcut((Join-Path $Programs "$($item[0]).lnk"))
     $Link.TargetPath = $Pythonw
     $Link.Arguments = $item[1]
     $Link.WorkingDirectory = $AppDir
+    $Link.IconLocation = $Icon
     $Link.Save()
 }
 

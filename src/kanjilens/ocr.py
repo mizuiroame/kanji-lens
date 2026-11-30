@@ -48,6 +48,10 @@ class OcrEngine:
                 self._model = MangaOcr()
             return self._model
 
+    @property
+    def loaded(self) -> bool:
+        return self._model is not None
+
     def warm_up(self) -> None:
         self._ensure_model()
 
