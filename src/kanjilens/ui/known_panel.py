@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QRect, Qt, Signal
+from PySide6.QtGui import QFontMetrics, QPainter
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QStyledItemDelegate,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -20,6 +24,30 @@ from PySide6.QtWidgets import (
 
 from ..known import KnownStore
 from ..text.chars import is_kanji
+from . import theme
+
+LEVEL_ROLE = Qt.ItemDataRole.UserRole
+LEVEL_MARGIN = 8
+NO_LEVEL = 0  # looked up, but not in the JLPT lists
+LevelOf = Callable[[str], int | None]
+
+
+class _LevelDelegate(QStyledItemDelegate):
+    """Writes the JLPT level at the right, in the colour of the legend."""
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        super().paint(painter, option, index)
+        level = index.data(LEVEL_ROLE)
+        if level is None:
+            return
+        row = option.rect
+        width = QFontMetrics(option.font).horizontalAdvance("● N5") + LEVEL_MARGIN
+        area = QRect(row.right() - width, row.top(), width, row.height())
+        painter.save()
+        painter.setFont(option.font)
+        painter.setPen(theme.jlpt_color(level or None))
+        painter.drawText(area, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"● N{level}" if level else "● –")
+        painter.restore()
 
 
 class _ListTab(QWidget):
@@ -40,9 +68,13 @@ class _ListTab(QWidget):
         layout.addWidget(self.remove_button)
         self.filter.textChanged.connect(self._apply_filter)
 
-    def set_items(self, items) -> None:
+    def set_items(self, items, level_of: LevelOf | None = None) -> None:
         self.list.clear()
-        self.list.addItems(sorted(items))
+        for text in sorted(items):
+            item = QListWidgetItem(text)
+            if level_of is not None:
+                item.setData(LEVEL_ROLE, level_of(text) or NO_LEVEL)
+            self.list.addItem(item)
         self._apply_filter(self.filter.text())
 
     def _apply_filter(self, text: str) -> None:
@@ -54,11 +86,15 @@ class _ListTab(QWidget):
 class KnownPanel(QWidget):
     changed = Signal()
 
-    def __init__(self, store: KnownStore, parent: QWidget | None = None) -> None:
+    def __init__(self, store: KnownStore, level_of: LevelOf | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._store = store
-        self.words_tab = _ListTab("Add a word in dictionary form, e.g. 食べる")
-        self.kanji_tab = _ListTab("Add kanji — you can paste several: 日本語")
+        self._level_of = level_of
+        self._show_levels = True
+        self.words_tab = _ListTab("Add a word: 食べる")
+        self.words_tab.list.setItemDelegate(_LevelDelegate(self.words_tab.list))
+        self.words_tab.entry.setToolTip("In dictionary form")
+        self.kanji_tab = _ListTab("Add kanji: 日本語")
         tabs = QTabWidget()
         tabs.addTab(self.words_tab, "Words")
         tabs.addTab(self.kanji_tab, "Kanji")
@@ -83,8 +119,17 @@ class KnownPanel(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
-        self.words_tab.set_items(self._store.words())
+        self.words_tab.set_items(self._store.words(), self._level_of if self._show_levels else None)
         self.kanji_tab.set_items(self._store.kanji())
+
+    def set_text_style(self, css: str) -> None:
+        for tab in (self.words_tab, self.kanji_tab):
+            for widget in (tab.list, tab.entry, tab.filter):
+                widget.setStyleSheet(css)
+
+    def set_show_levels(self, enabled: bool) -> None:
+        self._show_levels = enabled
+        self.refresh()
 
     def _add_word(self) -> None:
         text = self.words_tab.entry.text().strip()

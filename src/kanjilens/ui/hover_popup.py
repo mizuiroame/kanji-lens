@@ -16,12 +16,16 @@ from ..capture import screen as screen_capture
 from . import theme
 from .ruby_view import RubyView
 from .targets import screen_for
+from .text_size import scaled_html
 
 CARD_WIDTH = 940
 WORD_COLUMN_PX = 290
 CARD_ALPHA = 240
 CURSOR_OFFSET = QPoint(18, 22)
 SENTENCE_FONT_PT = 20
+TRANSLATION_PT = 12
+SCREEN_MARGIN_PX = 40
+MAX_COLUMN_SHARE = 0.4  # on a narrow screen the sentence still needs room
 SENTENCE_RUBY_SCALE = 0.65  # furigana big enough to read at a glance (13pt)
 SENTENCE_MIN_RUBY_PT = 13.0
 UNDERLINE_PX = 3
@@ -63,16 +67,13 @@ class HoverCard(QWidget):
         self.setStyleSheet(f"QWidget {{ background: transparent; color: {theme.PAPER}; }}"
                            f"QLabel#caption {{ color: {theme.PAPER_DIM}; font-size: 8.5pt; letter-spacing: 1px; }}")
         self.header = QLabel(textFormat=Qt.TextFormat.RichText, wordWrap=True)
-        self.header.setFixedWidth(WORD_COLUMN_PX)
         self.header.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
         caption = QLabel("SENTENCE")
         caption.setObjectName("caption")
         self.sentence = RubyView()
-        self.sentence.set_font_size(SENTENCE_FONT_PT, ruby_scale=SENTENCE_RUBY_SCALE, min_ruby_pt=SENTENCE_MIN_RUBY_PT)
         self.sentence.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.translation = QLabel(wordWrap=True)
-        self.translation.setStyleSheet(f"color: {theme.PAPER}; font-size: 12pt;")
         translation_caption = QLabel("TRANSLATION · machine, approximate")
         translation_caption.setObjectName("caption")
         right = QVBoxLayout()
@@ -105,23 +106,47 @@ class HoverCard(QWidget):
         layout.addLayout(columns)
         layout.addWidget(self.footer)
         self._excluded = False
+        self._header_html = ""
+        self.set_text_percent(100)
+
+    def set_text_percent(self, percent: int) -> None:
+        factor = percent / 100
+        self._percent = percent
+        self.header.setStyleSheet(f"font-size: {theme.BASE_PT * factor:.1f}pt;")
+        self.header.setText(scaled_html(self._header_html, percent))
+        self.sentence.set_font_size(round(SENTENCE_FONT_PT * factor), ruby_scale=SENTENCE_RUBY_SCALE,
+                                    min_ruby_pt=SENTENCE_MIN_RUBY_PT * factor)
+        self.translation.setStyleSheet(f"color: {theme.PAPER}; font-size: {TRANSLATION_PT * factor:.1f}pt;")
+        self._fit()
 
     def show_word(self, header_html: str, sentence_words: list[AnnotatedWord], highlight: int | None,
                   translation: str, footer: str) -> None:
-        self.header.setText(header_html)
+        self._header_html = header_html
+        self.header.setText(scaled_html(header_html, self._percent))
         self.sentence.set_words(sentence_words)
         self.sentence.select(highlight)
         self.translation.setText(translation)
         self.footer.setText(footer)
         self._fit()
 
+    def set_show_ruby(self, enabled: bool) -> None:
+        self.sentence.set_show_ruby(enabled)
+        self._fit()
+
+    def set_show_jlpt(self, enabled: bool) -> None:
+        self.sentence.set_show_jlpt(enabled)
+
     def set_translation(self, text: str) -> None:
         self.translation.setText(text)
         self._fit()
 
     def _fit(self) -> None:
-        self.layout().activate()
-        self.resize(CARD_WIDTH, self.layout().totalHeightForWidth(CARD_WIDTH))
+        widest = self.screen().availableGeometry().width() - SCREEN_MARGIN_PX
+        width = min(round(CARD_WIDTH * self._percent / 100), widest)
+        self.header.setFixedWidth(min(round(WORD_COLUMN_PX * self._percent / 100), round(width * MAX_COLUMN_SHARE)))
+        for _ in range(2):  # the sentence only knows its height once it has the new width
+            self.layout().activate()
+            self.resize(width, self.layout().totalHeightForWidth(width))
 
     def show_near(self, cursor: QPoint) -> None:
         target = go_to_screen(self, cursor)

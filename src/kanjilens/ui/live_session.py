@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+OVERLAY_STEP_PT, OVERLAY_MIN_PT, OVERLAY_MAX_PT = 2, 12, 72
+
 
 def find_screen(name: str) -> QScreen:
     for candidate in QGuiApplication.screens():
@@ -108,6 +110,7 @@ class LiveSession(QObject):
             overlay.pickRegionRequested.connect(self.pick_region)
             overlay.openMainRequested.connect(self._open_main)
             overlay.closed.connect(self.stop)
+            overlay.sizeStepped.connect(self._step_size)
             overlay.moved.connect(lambda pos: self.window.update_settings(overlay_pos=(pos.x(), pos.y())))
             overlay.ruby.wordActivated.connect(self._show_word_popup)
             overlay.ruby.wordContextRequested.connect(self.window.word_menu)
@@ -131,6 +134,12 @@ class LiveSession(QObject):
             return
         analysis = self.window.current_analysis()
         self.overlay.set_words(list(analysis.words) if analysis else [])
+
+    def _step_size(self, direction: int) -> None:
+        size = min(OVERLAY_MAX_PT, max(OVERLAY_MIN_PT, self.window.ctx.settings.overlay_font_size + direction * OVERLAY_STEP_PT))
+        self.window.update_settings(overlay_font_size=size)
+        if self.overlay is not None:
+            self.overlay.ruby.set_font_size(size)
 
     def _set_paused(self, paused: bool) -> None:
         if paused:

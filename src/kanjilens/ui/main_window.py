@@ -11,6 +11,7 @@ from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMenu,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QStackedWidget,
     QTabWidget,
     QTextBrowser,
     QToolBar,
@@ -34,25 +36,31 @@ from ..config import Region, Settings
 from ..known import KnownStore
 from ..reader import Reader, SentenceAnalysis
 from ..text.chars import is_japanese, kanji_in
-from . import detail_html
+from . import detail_html, theme
 from .image_canvas import ImageCanvas, crop
 from .hover_session import HoverSession
 from .known_panel import KnownPanel
 from .live_session import LiveSession
-from .targets import RegionTarget, WindowTarget
+from .targets import RegionTarget, Target, WindowTarget
 from .window_picker import AREA_CHOICE, WindowPicker
 from .region_overlay import RegionOverlay
 from .ruby_view import RubyView
+from .text_log import TextLog
+from .text_size import DEFAULT_PERCENT, SizeButtons, TitledBlock, WheelZoom, bounded, next_percent, scaled_html
 from .workers import Background
 
 log = logging.getLogger(__name__)
 
 WATCH_INTERVAL_MS = 1000
 HIDE_BEFORE_CAPTURE_MS = 250
-DEFAULT_SIZE = (1280, 720)  # wide enough for the whole toolbar
+DEFAULT_SIZE = (1280, 900)  # wide enough for the whole toolbar
+LEFT_SIZES = [300, 420, 180]  # log or screenshot, reader, source text
 SCREEN_MARGIN = 8
 TITLE_BAR_PX = 40  # room for the frame Windows adds around the window
-FONT_STEP, FONT_MIN, FONT_MAX = 2, 14, 64
+READER_HINT = "Capture the screen or paste Japanese text to start"
+GAME_READER_HINT = "The text under the mouse appears here: click a word for its meaning"
+LOG_TITLE, PICTURE_TITLE = "Read from the game", "Screenshot"
+BLOCKS = ("log", "reader", "source", "word", "sentence", "known", "card")  # keys of Settings.text_percent
 
 
 @dataclass
@@ -78,6 +86,7 @@ class MainWindow(QMainWindow):
         self._analysis: SentenceAnalysis | None = None
         self._overlay: RegionOverlay | None = None
         self._watcher: ScreenshotWatcher | None = None
+        self._html = {"word": "", "sentence": ""}  # as generated, before the text size is applied
         self._ocr_generation = 0
         self._region_callback = None
         self.setWindowTitle("KanjiLens")
@@ -88,7 +97,12 @@ class MainWindow(QMainWindow):
         self.live = LiveSession(self)
         self.liveHotkeyPressed.connect(self.live.toggle, Qt.ConnectionType.QueuedConnection)
         self.hover = HoverSession(self)
+        self._apply_text_size("card")
+        self.hover.card.set_show_ruby(ctx.settings.show_furigana)
+        self.hover.card.set_show_jlpt(ctx.settings.show_jlpt_colors)
         self.hover.stateChanged.connect(self._on_hover_state)
+        self.hover.textRead.connect(self._on_game_text)
+        self.hover.wordShown.connect(self._on_game_word)
         self.hoverHotkeyPressed.connect(self.toggle_hover, Qt.ConnectionType.QueuedConnection)
         self.knownHotkeyPressed.connect(self.hover.known_hotkey, Qt.ConnectionType.QueuedConnection)
         self.unknownHotkeyPressed.connect(lambda: self.hover.mark_hovered(False), Qt.ConnectionType.QueuedConnection)
@@ -130,28 +144,35 @@ class MainWindow(QMainWindow):
         bar.addSeparator()
         self.ruby_action = self._action(bar, "Furigana", self._toggle_ruby, "F", checkable=True)
         self.jlpt_action = self._action(bar, "JLPT colors", self._toggle_jlpt, "J", checkable=True)
-        self._action(bar, "A−", lambda: self._font_delta(-FONT_STEP), "Ctrl+-")
-        self._action(bar, "A+", lambda: self._font_delta(FONT_STEP), "Ctrl+=")
         bar.addSeparator()
         self.top_action = self._action(bar, "Pin on top", self._set_on_top, checkable=True)
 
         self.canvas = ImageCanvas()
         self.canvas.regionSelected.connect(self._on_canvas_region)
+        self.game_log = TextLog()
+        self.game_log.chosen.connect(self._show_game_text)
+        self.top = QStackedWidget()  # the screenshot or, in hover mode, what was read from the game
+        self.top.addWidget(self.canvas)
+        self.top.addWidget(self.game_log)
         self.ruby = RubyView()
+        self.ruby.set_placeholder(READER_HINT)
         self.ruby.wordActivated.connect(self.show_word)
         self.ruby.wordContextRequested.connect(self.word_menu)
         self.ruby.toggleKnownRequested.connect(self.toggle_known)
-        scroll = QScrollArea(widgetResizable=True)
-        scroll.setWidget(self.ruby)
+        self.reader_scroll = QScrollArea(widgetResizable=True)
+        self.reader_scroll.setWidget(self.ruby)
         self.source = QPlainTextEdit(placeholderText="OCR text appears here — edit it and press Ctrl+Enter to re-read")
-        self.source.setMaximumHeight(90)
         QShortcut(QKeySequence("Ctrl+Return"), self.source, activated=lambda: self.analyze(self.source.toPlainText()))
 
         left = QSplitter(Qt.Orientation.Vertical)
-        left.addWidget(self.canvas)
-        left.addWidget(scroll)
-        left.addWidget(self.source)
-        left.setSizes([260, 360, 80])
+        self.top_block = TitledBlock(PICTURE_TITLE, self.top, self._stepper("log"))
+        self.reader_block = TitledBlock("Reader", self.reader_scroll, self._stepper("reader"))
+        self.source_block = TitledBlock("Text (editable)", self.source, self._stepper("source"))
+        for block in (self.top_block, self.reader_block, self.source_block):
+            left.addWidget(block)
+        self.top.currentChanged.connect(lambda _: self._update_top_title())
+        self._update_top_title()
+        left.setSizes(LEFT_SIZES)
 
         self.word_view = QTextBrowser(openExternalLinks=False)
         self.sentence_view = QTextBrowser()
@@ -165,18 +186,29 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.addTab(self.word_view, "Word")
         self.tabs.addTab(sentence_tab, "Sentence")
-        self.known_panel = KnownPanel(self.ctx.known)
+        self.known_panel = KnownPanel(self.ctx.known, self.ctx.reader.level)
         self.known_panel.changed.connect(self.known_changed)
         self.tabs.addTab(self.known_panel, "Known words")
         self._update_known_count()
+        self._tab_blocks = ("word", "sentence", "known")
+        self.tabs.setCornerWidget(SizeButtons("this tab", lambda d: self._step_text(self._tab_blocks[self.tabs.currentIndex()], d)))
+        self._watch_wheel()
+        for keys, direction in (("Ctrl+-", -1), ("Ctrl+=", +1), ("Ctrl++", +1)):
+            QShortcut(QKeySequence(keys), self, activated=lambda d=direction: self._step_text(self._current_block(), d))
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_known)
-        legend = QLabel("  ".join(f'<span style="color:{c}">●</span> N{n}' for n, c in sorted(detail_html.theme.JLPT_COLORS.items(), reverse=True)))
+        legend = QLabel("  ".join(f'<span style="color:{c}">●</span> N{n}' for n, c in sorted(detail_html.theme.JLPT_COLORS.items(), reverse=True))
+                        + f'  <span style="color:{detail_html.theme.UNLEVELED}">●</span> not in the JLPT lists')
         legend.setObjectName("caption")
+        legend.setWordWrap(True)  # its full length must not set the width of the window
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(8, 8, 8, 8)
         right_layout.addWidget(self.tabs, 1)
-        right_layout.addWidget(legend)
+        bottom = QHBoxLayout()
+        bottom.addWidget(legend, 1)
+        self.card_buttons = SizeButtons("the card over the game", self._stepper("card"), title="Hover card")
+        bottom.addWidget(self.card_buttons)
+        right_layout.addLayout(bottom)
 
         main = QSplitter(Qt.Orientation.Horizontal)
         main.addWidget(left)
@@ -198,7 +230,8 @@ class MainWindow(QMainWindow):
 
     def _apply_settings(self) -> None:
         s = self.ctx.settings
-        self.ruby.set_font_size(s.font_size)
+        for block in BLOCKS[:-1]:  # the card is created with hover mode
+            self._apply_text_size(block)
         for action, value in ((self.ruby_action, s.show_furigana), (self.jlpt_action, s.show_jlpt_colors),
                               (self.watch_action, s.watch_screenshots), (self.fixed_action, s.use_fixed_region),
                               (self.top_action, s.always_on_top)):
@@ -207,6 +240,7 @@ class MainWindow(QMainWindow):
             action.blockSignals(False)
         self.ruby.set_show_jlpt(s.show_jlpt_colors)
         self.ruby.set_show_ruby(s.show_furigana)
+        self.known_panel.set_show_levels(s.show_jlpt_colors)
         self.canvas.show_region(s.fixed_region if s.use_fixed_region else None)
         if s.always_on_top:
             self._set_on_top(True)
@@ -238,16 +272,53 @@ class MainWindow(QMainWindow):
             return
         info = picker.choice
         self.update_settings(hover_window_title=info.title)
-        self.hover.start(WindowTarget(info.handle, info.title))
-        self.showMinimized()
+        self._start_hover(WindowTarget(info.handle, info.title))
 
     def _on_hover_area(self, image, region: Region, target_screen) -> None:
         logical = screen.image_region_to_logical(region, image.width, target_screen.geometry().width())
-        self.hover.start(RegionTarget(target_screen.name(), logical))
-        self.showMinimized()
+        self._start_hover(RegionTarget(target_screen.name(), logical))
+
+    def _start_hover(self, target: Target) -> None:
+        self.hover.start(target)
+        rect = target.rect()
+        if rect is None or rect.intersects(self.frameGeometry()):
+            self.showMinimized()  # in the way; on another monitor it stays, as a companion
 
     def _on_hover_state(self, active: bool) -> None:
         self.hover_action.setText("Hover ■" if active else "Hover")
+        self.ruby.set_placeholder(GAME_READER_HINT if active else READER_HINT)
+        if active:
+            self.game_log.new_session()
+            self.top.setCurrentWidget(self.game_log)
+        elif not self.game_log.count():
+            self.top.setCurrentWidget(self.canvas)
+
+    def _on_game_text(self, texts: tuple[str, ...]) -> None:
+        newest = self.game_log.add_scene(texts)
+        if newest is not None and not self.hover.card.isVisible():  # else the reader is on the word under the mouse
+            self._show_game_text(newest)
+
+    def _show_game_text(self, text: str) -> None:
+        if not self.live.active and not self.source.hasFocus():  # the live panel shows its own; don't undo an edit
+            self.show_text(text)
+
+    def _on_game_word(self, text: str, index: int) -> None:
+        """The reader and the Word tab follow the mouse over the game."""
+        if self._analysis is None or self._analysis.text != text:
+            self._show_game_text(text)
+            self.game_log.show_current(text)
+        if self._analysis is None or self._analysis.text != text:
+            return
+        self.ruby.select(index)
+        self._render_word(index)
+        rect = self.ruby.word_rect(index)
+        if rect is not None:
+            center = rect.center().toPoint()
+            self.reader_scroll.ensureVisible(center.x(), center.y(), 0, round(rect.height()))
+
+    def show_picture(self, image: Image.Image) -> None:
+        self.canvas.set_image(image)
+        self.top.setCurrentWidget(self.canvas)
 
     def select_screen_region(self, callback) -> None:
         """Freeze the screen and let the user drag a box.
@@ -292,7 +363,7 @@ class MainWindow(QMainWindow):
         self.activateWindow()
 
     def _on_overlay_region(self, image: Image.Image, region: Region) -> None:
-        self.canvas.set_image(image)
+        self.show_picture(image)
         self._on_canvas_region(region)
 
     def open_image(self) -> None:
@@ -307,7 +378,7 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             self.status(f"Could not open {path.name}: {exc}")
             return False
-        self.canvas.set_image(image)
+        self.show_picture(image)
         s = self.ctx.settings
         if s.use_fixed_region and s.fixed_region:
             self.canvas.show_region(s.fixed_region)
@@ -327,7 +398,7 @@ class MainWindow(QMainWindow):
             buffer.open(QIODevice.OpenModeFlag.WriteOnly)
             qimage.save(buffer, "PNG")
             with Image.open(BytesIO(bytes(buffer.data()))) as img:
-                self.canvas.set_image(img.copy())
+                self.show_picture(img.copy())
             self.status("Image pasted — drag a box around the text")
             return
         text = clip.text().strip()
@@ -433,7 +504,7 @@ class MainWindow(QMainWindow):
         if self._analysis is None:
             return
         details = [self.ctx.reader.detail(aw.word) for aw in self._analysis.content_words]
-        self.sentence_view.setHtml(detail_html.sentence_html(self._analysis, details))
+        self._set_html("sentence", detail_html.sentence_html(self._analysis, details))
 
     def known_changed(self) -> None:
         """Known words/kanji changed (from any view): refresh the reader AND the hover card."""
@@ -471,7 +542,7 @@ class MainWindow(QMainWindow):
             return False
         detail = self.ctx.reader.detail(word)
         known = self.ctx.known
-        self.word_view.setHtml(detail_html.word_html(detail, known.is_word_known(word.lemma), set(known.kanji())))
+        self._set_html("word", detail_html.word_html(detail, known.is_word_known(word.lemma), set(known.kanji())))
         return True
 
     def toggle_known(self, index: int) -> None:
@@ -539,20 +610,82 @@ class MainWindow(QMainWindow):
 
     def _toggle_ruby(self, enabled: bool) -> None:
         self.ruby.set_show_ruby(enabled)
+        self.hover.card.set_show_ruby(enabled)
         if self.live.overlay is not None:
             self.live.overlay.ruby.set_show_ruby(enabled)
         self.update_settings(show_furigana=enabled)
 
     def _toggle_jlpt(self, enabled: bool) -> None:
         self.ruby.set_show_jlpt(enabled)
+        self.hover.card.set_show_jlpt(enabled)
+        self.known_panel.set_show_levels(enabled)
         if self.live.overlay is not None:
             self.live.overlay.ruby.set_show_jlpt(enabled)
         self.update_settings(show_jlpt_colors=enabled)
 
-    def _font_delta(self, delta: int) -> None:
-        size = min(FONT_MAX, max(FONT_MIN, self.ctx.settings.font_size + delta))
-        self.update_settings(font_size=size)
-        self.ruby.set_font_size(size)
+    def _percent(self, block: str) -> int:
+        return bounded(self.ctx.settings.text_percent.get(block, DEFAULT_PERCENT))
+
+    def _stepper(self, block: str):
+        return lambda direction: self._step_text(block, direction)
+
+    def _step_text(self, block: str, direction: int) -> None:
+        percent = next_percent(self._percent(block), direction)
+        self.update_settings(text_percent={**self.ctx.settings.text_percent, block: percent})
+        self._apply_text_size(block)
+        self.status(f"Text size: {percent}%", 2000)
+
+    def _apply_text_size(self, block: str) -> None:
+        percent, base = self._percent(block), self.ctx.settings.font_size
+        if block == "reader":
+            self.ruby.set_font_size(max(8, round(base * percent / 100)))
+        elif block == "log":
+            self.game_log.setStyleSheet(theme.japanese_css(base, percent))
+        elif block == "source":
+            self.source.setStyleSheet(theme.japanese_css(base, percent))
+        elif block == "known":
+            self.known_panel.set_text_style(theme.japanese_css(base, percent))
+        elif block == "card":
+            self.hover.card.set_text_percent(percent)
+        else:
+            view = self._html_view(block)
+            view.setStyleSheet(f"font-size: {theme.BASE_PT * percent / 100:.1f}pt;")
+            self._set_html(block, self._html[block])
+
+    def _html_view(self, block: str) -> QTextBrowser:
+        return self.word_view if block == "word" else self.sentence_view
+
+    def _set_html(self, block: str, html: str) -> None:
+        self._html[block] = html
+        self._html_view(block).setHtml(scaled_html(html, self._percent(block)))
+
+    def _block_widgets(self) -> dict[str, tuple[QWidget, ...]]:
+        known = [w for tab in (self.known_panel.words_tab, self.known_panel.kanji_tab)
+                 for w in (tab.list.viewport(), tab.entry, tab.filter)]
+        return {
+            "log": (self.game_log.viewport(),),
+            "reader": (self.ruby, self.reader_scroll.viewport()),
+            "source": (self.source.viewport(),),
+            "word": (self.word_view.viewport(),),
+            "sentence": (self.sentence_view.viewport(),),
+            "known": tuple(known),
+        }
+
+    def _watch_wheel(self) -> None:
+        for block, widgets in self._block_widgets().items():
+            WheelZoom(self._stepper(block), *widgets)
+
+    def _current_block(self) -> str:
+        """For the keyboard: the block under the mouse, or else the one being typed in."""
+        blocks = self._block_widgets().items()
+        return (next((b for b, widgets in blocks if any(w.underMouse() for w in widgets)), None)
+                or next((b for b, widgets in blocks if any(w.hasFocus() or w.parent() is self.focusWidget() for w in widgets)), None)
+                or "reader")
+
+    def _update_top_title(self) -> None:
+        showing_log = self.top.currentWidget() is self.game_log
+        self.top_block.title.setText(LOG_TITLE if showing_log else PICTURE_TITLE)
+        self.top_block.buttons.setVisible(showing_log)
 
     def _set_on_top(self, enabled: bool) -> None:
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)

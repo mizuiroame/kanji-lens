@@ -68,6 +68,8 @@ class _Hovered:
 
 class HoverSession(QObject):
     stateChanged = Signal(bool)
+    textRead = Signal(tuple)  # every paragraph on screen, when the text changes
+    wordShown = Signal(str, int)  # paragraph text, index of the word under the mouse
 
     def __init__(self, window: "MainWindow", detector: TextDetector | None = None) -> None:
         super().__init__(window)
@@ -238,6 +240,7 @@ class HoverSession(QObject):
         self._annotated.clear()
         lines = len(scene.lines)
         self.window.status(f"Hover: {lines} text line{'s' * (lines != 1)} found", 3000)
+        self.textRead.emit(scene.text_signature)
 
     def _on_scan_error(self, message: str) -> None:
         self._busy = False
@@ -286,6 +289,7 @@ class HoverSession(QObject):
                 return
             self._hovered = hovered
             self._failed = None
+            self.wordShown.emit(hit.paragraph.text, index)
         else:
             self.card.show_near(pos)
 

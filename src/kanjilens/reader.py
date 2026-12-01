@@ -45,6 +45,7 @@ class Reader:
         self._tokenizer = tokenizer
         self._known = known
         self._dictionary = dictionary
+        self._levels: dict[str, int | None] = {}
 
     def close(self) -> None:
         close = getattr(self._dictionary, "close", None)
@@ -59,6 +60,14 @@ class Reader:
         if self._dictionary is None or not word.is_content:
             return None
         return self._dictionary.jlpt_level(word.lemma, word.lemma_reading)
+
+    def level(self, lemma: str) -> int | None:
+        """JLPT level of a word on its own (a known word has no reading stored)."""
+        if self._dictionary is None:
+            return None
+        if lemma not in self._levels:
+            self._levels[lemma] = self._dictionary.jlpt_level(lemma)
+        return self._levels[lemma]
 
     def annotate(self, text: str) -> list[AnnotatedWord]:
         words = group(self._tokenizer.tokenize(text))

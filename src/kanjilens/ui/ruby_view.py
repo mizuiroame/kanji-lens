@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QKeyEvent, QMouseEvent, QPainter, QPaintEvent
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QKeyEvent, QMouseEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from ..annotate import AnnotatedWord
@@ -163,7 +163,7 @@ class RubyView(QWidget):
             painter.setBrush(QColor(theme.INK_RAISED))
             painter.drawRoundedRect(laid.bounds, 6, 6)
 
-        # Known words keep full colour (they simply lose furigana and the JLPT bar);
+        # Known words keep full colour (they lose furigana, and their JLPT bar is dotted);
         # only particles and punctuation are dimmed.
         text_color = QColor(theme.PAPER if aw.word.is_content else theme.PAPER_DIM)
         for cell in laid.cells:
@@ -177,9 +177,16 @@ class RubyView(QWidget):
                 painter.setPen(QColor(theme.RUBY))
                 painter.drawText(ruby_rect, Qt.AlignmentFlag.AlignCenter, cell.ruby)
 
-        if self._show_jlpt and aw.word.is_content and not aw.known:
+        if self._show_jlpt and aw.word.is_content:
             first, last = laid.cells[0].rect, laid.cells[-1].rect
             bar = QRectF(first.left() + 1, first.bottom() + 1, last.right() - first.left() - 2, UNDERLINE_H)
+            if aw.known:
+                pen = QPen(theme.jlpt_color(aw.jlpt), UNDERLINE_H)
+                pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+                pen.setDashPattern([1, 1.2])
+                painter.setPen(pen)
+                painter.drawLine(QPointF(bar.left(), bar.center().y()), QPointF(bar.right(), bar.center().y()))
+                return
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(theme.jlpt_color(aw.jlpt))
             painter.drawRoundedRect(bar, 1.5, 1.5)

@@ -13,7 +13,7 @@ from ..hotkey import GlobalHotkeys
 from ..known import KnownStore
 from ..reader import Reader
 from ..text.tokenizer import default_tokenizer
-from . import theme
+from . import first_run, theme
 from .main_window import AppContext, MainWindow
 
 log = logging.getLogger(__name__)
@@ -86,6 +86,8 @@ def run(initial_command: str | None = None) -> int:
 
     if ipc.send(initial_command or "show"):
         return 0  # another instance is running and took the command
+    if first_run.is_needed() and not first_run.run():
+        return 0
 
     window = MainWindow(build_context())
     server = ipc.CommandServer(window)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 from . import paths
@@ -31,7 +31,8 @@ class Settings:
     use_fixed_region: bool = False
     hotkey: str = "<ctrl>+<alt>+j"
     use_gpu: bool = True  # read text on an NVIDIA GPU when there is one; False = always the CPU
-    font_size: int = 26
+    font_size: int = 26  # of the reader; the other blocks are in proportion
+    text_percent: dict[str, int] = field(default_factory=dict)  # per block, see MainWindow.BLOCKS; missing = 100
     show_jlpt_colors: bool = True
     show_furigana: bool = True
     always_on_top: bool = False
@@ -56,6 +57,12 @@ def _settings_path() -> Path:
     return paths.data_dir() / "settings.json"
 
 
+def _valid_percents(raw: object) -> dict[str, int]:
+    """Drop what isn't a number: one bad size must not reset every other setting."""
+    items = raw.items() if isinstance(raw, dict) else ()
+    return {str(k): int(v) for k, v in items if isinstance(v, (int, float)) and not isinstance(v, bool)}
+
+
 def _from_dict(raw: dict) -> Settings:
     known = {f.name for f in fields(Settings)}
     data = {k: v for k, v in raw.items() if k in known}
@@ -64,6 +71,8 @@ def _from_dict(raw: dict) -> Settings:
             data[key] = Region(**data[key])
     if data.get("overlay_pos") is not None:
         data["overlay_pos"] = tuple(int(v) for v in data["overlay_pos"])
+    if "text_percent" in data:
+        data["text_percent"] = _valid_percents(data["text_percent"])
     if "screenshot_dirs" in data:
         data["screenshot_dirs"] = tuple(str(d) for d in data["screenshot_dirs"])
     return Settings(**data)

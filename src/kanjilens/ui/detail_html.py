@@ -22,13 +22,13 @@ def word_html(detail: WordDetail, known_word: bool, known_kanji: set[str]) -> st
     word = detail.word
     parts = [
         f'<div style="font-size:26pt; color:{theme.PAPER};">{escape(word.lemma)}</div>',
-        f'<div style="font-size:13pt; color:{theme.RUBY};">{escape(word.lemma_reading)}</div>',
+        f'<div style="font-size:16pt; color:{theme.RUBY};">{escape(word.lemma_reading)}</div>',
         f'<p>{_badge(detail.jlpt)}'
         + (f'&nbsp;&nbsp;<span style="color:{theme.PAPER_DIM};">✓ known</span>' if known_word else "")
         + "</p>",
     ]
     if word.surface != word.lemma:
-        parts.append(f'<p style="color:{theme.PAPER_DIM};">as written: {escape(word.surface)} ({escape(word.reading)})</p>')
+        parts.append(f'<p style="color:{theme.PAPER_DIM}; font-size:14pt;">as written: {escape(word.surface)} ({escape(word.reading)})</p>')
     if detail.grammar:
         notes = "".join(f"<li>{escape(n)}</li>" for n in detail.grammar)
         parts.append(f'<p style="color:{theme.PAPER_DIM}; margin-bottom:0;">GRAMMAR</p><ul style="margin-top:2px;">{notes}</ul>')
@@ -45,14 +45,14 @@ def word_html(detail: WordDetail, known_word: bool, known_kanji: set[str]) -> st
             extra_html = f' <i style="color:{theme.PAPER_DIM};">({escape(extra)})</i>' if extra else ""
             senses.append(f"<li>{pos}{escape('; '.join(sense.glosses))}{extra_html}</li>")
         parts.append(
-            f'<hr style="border:0; background:{theme.INK_LINE};"><p style="font-size:12pt; margin-bottom:2px;">{header}</p>'
+            f'<hr style="border:0; background:{theme.INK_LINE};"><p style="font-size:16pt; margin-bottom:2px;">{header}</p>'
             f'<ol style="margin-top:2px;">{"".join(senses)}</ol>'
         )
 
     kanji = kanji_in(word.surface)
     if kanji:
         chips = " ".join(
-            f'<span style="color:{theme.PAPER_DIM if k in known_kanji else theme.PAPER}; font-size:15pt;">{escape(k)}</span>'
+            f'<span style="color:{theme.PAPER_DIM if k in known_kanji else theme.PAPER}; font-size:22pt;">{escape(k)}</span>'
             for k in kanji
         )
         parts.append(f'<p style="color:{theme.PAPER_DIM};">KANJI&nbsp;&nbsp;{chips}</p>')
@@ -72,16 +72,16 @@ def _breakdown(details: list[WordDetail]) -> str:
         gloss = "; ".join(detail.entries[0].senses[0].glosses[:SHORT_GLOSSES]) if detail.entries else "—"
         head = escape(word.surface)
         if word.surface != word.lemma:
-            head += f'<br><span style="color:{theme.PAPER_DIM}; font-size:9pt;">← {escape(word.lemma)}</span>'
+            head += f'<br><span style="color:{theme.PAPER_DIM}; font-size:14pt;">← {escape(word.lemma)}</span>'
         grammar = (
             f'<br><span style="color:{theme.RUBY}; font-size:9pt;">{escape(", ".join(detail.grammar))}</span>'
             if detail.grammar
             else ""
         )
         rows.append(
-            f'<tr><td style="padding:4px 8px 4px 0; font-size:13pt; vertical-align:top;">{head}</td>'
+            f'<tr><td style="padding:4px 8px 4px 0; font-size:17pt; vertical-align:top;">{head}</td>'
             f'<td style="padding:4px 8px 4px 0; color:{color}; vertical-align:top;">{level}</td>'
-            f'<td style="padding:4px 0; vertical-align:top;"><span style="color:{theme.RUBY};">{escape(word.lemma_reading)}</span>'
+            f'<td style="padding:4px 0; vertical-align:top;"><span style="color:{theme.RUBY}; font-size:13pt;">{escape(word.lemma_reading)}</span>'
             f"<br>{escape(gloss)}{grammar}</td></tr>"
         )
     return f'<p style="color:{theme.PAPER_DIM};">WORD BY WORD</p><table width="100%">{"".join(rows)}</table>'

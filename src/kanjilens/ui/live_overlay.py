@@ -62,6 +62,7 @@ class LiveOverlay(QWidget):
     pickRegionRequested = Signal()
     openMainRequested = Signal()
     closed = Signal()
+    sizeStepped = Signal(int)  # -1 smaller, +1 larger
     moved = Signal(QPoint)
 
     def __init__(self, font_size: int = 24) -> None:
@@ -83,6 +84,10 @@ class LiveOverlay(QWidget):
         self.popup = WordPopup()
 
         self.status_label = QLabel()
+        smaller_button = self._button("A−", "Smaller text")
+        smaller_button.clicked.connect(lambda: self.sizeStepped.emit(-1))
+        larger_button = self._button("A+", "Larger text")
+        larger_button.clicked.connect(lambda: self.sizeStepped.emit(+1))
         self.pause_button = self._button("Ⅱ", "Pause / resume live reading", checkable=True)
         self.pause_button.toggled.connect(self.pauseToggled)
         region_button = self._button("⌖", "Pick the text area to watch")
@@ -96,7 +101,7 @@ class LiveOverlay(QWidget):
         header.setContentsMargins(12, 6, 6, 0)
         header.addWidget(self.status_label)
         header.addStretch(1)
-        for button in (self.pause_button, region_button, open_button, close_button):
+        for button in (smaller_button, larger_button, self.pause_button, region_button, open_button, close_button):
             header.addWidget(button)
 
         self.ruby = RubyView()

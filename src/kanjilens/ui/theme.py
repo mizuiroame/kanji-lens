@@ -29,7 +29,7 @@ JLPT_COLORS: dict[int, str] = {
     2: "#d68fb0",
     1: "#e06d55",
 }
-UNLEVELED = "#55556a"
+UNLEVELED = "#7d7d92"
 
 _JP_FONT_CANDIDATES = [
     "Noto Serif CJK JP",
@@ -41,6 +41,11 @@ _JP_FONT_CANDIDATES = [
     "Yu Gothic UI",
     "Meiryo",
 ]
+# Lists and text boxes: without naming one, Windows picks a pixelated font for the Japanese in them.
+_JP_UI_FONT_CANDIDATES = ["Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", "Yu Gothic"]
+JAPANESE_LIST_SCALE = 0.7  # of the reader's size
+JAPANESE_LIST_MIN_PT = 14
+BASE_PT = 10.5
 _UI_FONT_CANDIDATES = ["Inter", "Noto Sans", "Segoe UI", "Cantarell", "DejaVu Sans"]
 
 
@@ -64,14 +69,24 @@ def ui_font_family() -> str:
     return _first_available(_UI_FONT_CANDIDATES) or "sans-serif"
 
 
+def japanese_css(reader_points: int, percent: int = 100) -> str:
+    """Style for Japanese in lists and text boxes, big enough to tell the strokes of a kanji."""
+    points = max(JAPANESE_LIST_MIN_PT, round(reader_points * JAPANESE_LIST_SCALE)) * percent / 100
+    return f"font-family: {_css_families()}; font-size: {points:.1f}pt;"
+
+
+def _css_families() -> str:
+    names = [ui_font_family(), _first_available(_JP_UI_FONT_CANDIDATES)]
+    return ", ".join(f'"{name}"' for name in names if name)
+
+
 def jlpt_color(level: int | None) -> QColor:
     return QColor(JLPT_COLORS.get(level, UNLEVELED) if level else UNLEVELED)
 
 
 def stylesheet() -> str:
-    family = ui_font_family()
     return f"""
-    QWidget {{ background: {INK}; color: {PAPER}; font-family: "{family}"; font-size: 10.5pt; }}
+    QWidget {{ background: {INK}; color: {PAPER}; font-family: {_css_families()}; font-size: {BASE_PT}pt; }}
     QMainWindow::separator {{ background: {INK_LINE}; width: 1px; height: 1px; }}
     QToolBar {{ background: {INK}; border: none; border-bottom: 1px solid {INK_LINE}; padding: 6px 10px; spacing: 6px; }}
     QToolButton {{ background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 6px 12px; color: {PAPER}; }}
@@ -89,7 +104,7 @@ def stylesheet() -> str:
     QPushButton:hover {{ border-color: {PAPER_DIM}; }}
     QPushButton:pressed {{ background: {SEAL_SOFT}; }}
     QPushButton:default {{ border-color: {SEAL}; }}
-    QLabel#caption {{ color: {PAPER_DIM}; font-size: 9pt; letter-spacing: 1px; text-transform: uppercase; }}
+    QLabel#caption {{ color: {PAPER_DIM}; font-size: 9pt; }}
     QStatusBar {{ color: {PAPER_DIM}; border-top: 1px solid {INK_LINE}; }}
     QTabWidget::pane {{ border: none; }}
     QTabBar::tab {{ background: transparent; color: {PAPER_DIM}; padding: 8px 14px; border-bottom: 2px solid transparent; }}
