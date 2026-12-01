@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from html import escape
 
+from ..dictionary.lookup import Entry
 from ..reader import SentenceAnalysis, WordDetail
 from ..text.chars import kanji_in
 from . import theme
@@ -145,6 +147,23 @@ def short_pos(pos: tuple[str, ...], limit: int = 3) -> list[str]:
     return out[:limit]
 
 
+def _senses(entry: Entry) -> str:
+    items = "".join(
+        f'<li><span style="color:{theme.PAPER_DIM}; font-size:8.5pt;">{escape(" · ".join(short_pos(s.pos)))}</span>'
+        f'{"<br>" if s.pos else ""}<span style="font-size:11.5pt;">{escape("; ".join(s.glosses[:4]))}</span></li>'
+        for s in entry.senses[:HOVER_SENSES]
+    )
+    return f'<ol style="margin:8px 0 0 -18px;">{items}</ol>'
+
+
+def entry_html(lemma: str, entries: Sequence[Entry]) -> str:
+    """A word without the sentence it comes from."""
+    reading = entries[0].readings[0] if entries and entries[0].readings else ""
+    head = (f'<span style="font-size:26pt;">{escape(lemma)}</span>&nbsp;&nbsp;'
+            f'<span style="font-size:15pt; color:{theme.RUBY};">{escape(reading)}</span>')
+    return head + (_senses(entries[0]) if entries else f'<p style="color:{theme.PAPER_DIM};">No dictionary entry found.</p>')
+
+
 def hover_html(detail: WordDetail, known_word: bool) -> str:
     """Compact card header + definitions for the hover popup."""
     word = detail.word
@@ -163,13 +182,7 @@ def hover_html(detail: WordDetail, known_word: bool) -> str:
             bits.append(f'<span style="color:{theme.RUBY};">{escape(" · ".join(detail.grammar))}</span>')
         parts.append(f'<div style="color:{theme.PAPER_DIM}; margin-top:4px;">{"<br>".join(bits)}</div>')
     if detail.entries:
-        senses = detail.entries[0].senses[:HOVER_SENSES]
-        items = "".join(
-            f'<li><span style="color:{theme.PAPER_DIM}; font-size:8.5pt;">{escape(" · ".join(short_pos(s.pos)))}</span>'
-            f'{"<br>" if s.pos else ""}<span style="font-size:11.5pt;">{escape("; ".join(s.glosses[:4]))}</span></li>'
-            for s in senses
-        )
-        parts.append(f'<ol style="margin:8px 0 0 -18px;">{items}</ol>')
+        parts.append(_senses(detail.entries[0]))
     else:
         parts.append(f'<p style="color:{theme.PAPER_DIM};">No dictionary entry found.</p>')
     return "".join(parts)

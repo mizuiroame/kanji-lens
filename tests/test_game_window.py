@@ -227,6 +227,7 @@ def _sizes(window):  # noqa: F811
         "word": window.word_view.styleSheet(),
         "sentence": window.sentence_view.styleSheet(),
         "known": window.known_panel.words_tab.list.styleSheet(),
+        "study": window.study_panel._percent,
         "card": card.sentence._base_font.pointSize(),
     }
 

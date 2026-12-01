@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from PIL import Image
@@ -32,9 +32,12 @@ from .. import config, ocr, translate
 from ..capture import screen
 from ..capture.steam import screenshot_dirs
 from ..capture.watcher import ScreenshotWatcher
+from ..annotate import word_spans
 from ..config import Region, Settings
 from ..known import KnownStore
 from ..reader import Reader, SentenceAnalysis
+from ..study import Context, StudyStore
+from ..scene.layout import sentence_span
 from ..text.chars import is_japanese, kanji_in
 from . import detail_html, theme
 from .image_canvas import ImageCanvas, crop
@@ -45,6 +48,7 @@ from .targets import RegionTarget, Target, WindowTarget
 from .window_picker import AREA_CHOICE, WindowPicker
 from .region_overlay import RegionOverlay
 from .ruby_view import RubyView
+from .study_panel import StudyPanel
 from .text_log import TextLog
 from .text_size import DEFAULT_PERCENT, SizeButtons, TitledBlock, WheelZoom, bounded, next_percent, scaled_html
 from .workers import Background
@@ -60,7 +64,7 @@ TITLE_BAR_PX = 40  # room for the frame Windows adds around the window
 READER_HINT = "Capture the screen or paste Japanese text to start"
 GAME_READER_HINT = "The text under the mouse appears here: click a word for its meaning"
 LOG_TITLE, PICTURE_TITLE = "Read from the game", "Screenshot"
-BLOCKS = ("log", "reader", "source", "word", "sentence", "known", "card")  # keys of Settings.text_percent
+BLOCKS = ("log", "reader", "source", "word", "sentence", "known", "study", "card")  # keys of Settings.text_percent
 
 
 @dataclass
@@ -69,6 +73,7 @@ class AppContext:
     known: KnownStore
     ocr: ocr.OcrEngine
     settings: Settings
+    study: StudyStore = field(default_factory=lambda: StudyStore(":memory:"))
 
 
 class MainWindow(QMainWindow):
@@ -77,6 +82,7 @@ class MainWindow(QMainWindow):
     hoverHotkeyPressed = Signal()
     knownHotkeyPressed = Signal()
     unknownHotkeyPressed = Signal()
+    studyHotkeyPressed = Signal()
     analysisChanged = Signal()
 
     def __init__(self, ctx: AppContext) -> None:
@@ -106,6 +112,7 @@ class MainWindow(QMainWindow):
         self.hoverHotkeyPressed.connect(self.toggle_hover, Qt.ConnectionType.QueuedConnection)
         self.knownHotkeyPressed.connect(self.hover.known_hotkey, Qt.ConnectionType.QueuedConnection)
         self.unknownHotkeyPressed.connect(lambda: self.hover.mark_hovered(False), Qt.ConnectionType.QueuedConnection)
+        self.studyHotkeyPressed.connect(self.hover.study_hovered, Qt.ConnectionType.QueuedConnection)
         self._watch_timer = QTimer(self, interval=WATCH_INTERVAL_MS, timeout=self._poll_screenshots)
         self._set_watching(ctx.settings.watch_screenshots)
         if not ctx.reader.has_dictionary:
@@ -159,6 +166,7 @@ class MainWindow(QMainWindow):
         self.ruby.wordActivated.connect(self.show_word)
         self.ruby.wordContextRequested.connect(self.word_menu)
         self.ruby.toggleKnownRequested.connect(self.toggle_known)
+        self.ruby.studyRequested.connect(self.study_word)
         self.reader_scroll = QScrollArea(widgetResizable=True)
         self.reader_scroll.setWidget(self.ruby)
         self.source = QPlainTextEdit(placeholderText="OCR text appears here — edit it and press Ctrl+Enter to re-read")
@@ -190,7 +198,16 @@ class MainWindow(QMainWindow):
         self.known_panel.changed.connect(self.known_changed)
         self.tabs.addTab(self.known_panel, "Known words")
         self._update_known_count()
-        self._tab_blocks = ("word", "sentence", "known")
+        s = self.ctx.settings
+        self.study_panel = StudyPanel(self.ctx.study, self.ctx.known, self.ctx.reader, s.study_include_known, s.study_new_per_day)
+        self.study_panel.changed.connect(self._update_study_count)
+        self.study_panel.optionsChanged.connect(lambda known, new: self.update_settings(study_include_known=known, study_new_per_day=new))
+        self.study_panel.knowRequested.connect(self._know_word)
+        self.study_panel.removeRequested.connect(self._stop_studying)
+        self.tabs.addTab(self.study_panel, "Study")
+        self.tabs.currentChanged.connect(self._on_tab)
+        self._update_study_count()
+        self._tab_blocks = ("word", "sentence", "known", "study")
         self.tabs.setCornerWidget(SizeButtons("this tab", lambda d: self._step_text(self._tab_blocks[self.tabs.currentIndex()], d)))
         self._watch_wheel()
         for keys, direction in (("Ctrl+-", -1), ("Ctrl+=", +1), ("Ctrl++", +1)):
@@ -240,6 +257,7 @@ class MainWindow(QMainWindow):
             action.blockSignals(False)
         self.ruby.set_show_jlpt(s.show_jlpt_colors)
         self.ruby.set_show_ruby(s.show_furigana)
+        self.study_panel.set_show_ruby(s.show_furigana)
         self.known_panel.set_show_levels(s.show_jlpt_colors)
         self.canvas.show_region(s.fixed_region if s.use_fixed_region else None)
         if s.always_on_top:
@@ -512,11 +530,70 @@ class MainWindow(QMainWindow):
         self.hover.refresh_known()
         self._update_known_count()
         self.known_panel.refresh()
+        self._refresh_study()
 
     def _update_known_count(self) -> None:
         known = self.ctx.known
         count = len(known.words()) + len(known.kanji())
         self.tabs.setTabText(self.tabs.indexOf(self.known_panel), f"Known words ({count})")
+
+    # --- study -----------------------------------------------------------------
+    def start_studying(self, lemma: str, context: Context) -> bool:
+        """Add a word to Study (False if it already was). A word to learn is not a known word."""
+        known = self.ctx.known.is_word_known(lemma)
+        added = self.ctx.study.add(lemma, context, was_known=known)
+        if context.translation:
+            self.ctx.study.fill_translation(context.sentence, context.translation)
+        elif context.sentence:
+            self.hover.request_translation(context.sentence)  # it is added when it comes
+        self.status(f"{lemma}: {'added to Study' if added else 'already in Study'}", 3000)
+        if known:
+            self.ctx.known.remove_word(lemma)
+            self.known_changed()
+        else:
+            self._refresh_study()
+        return added
+
+    def fill_translation(self, sentence: str, translation: str) -> None:
+        if self.ctx.study.fill_translation(sentence, translation):
+            self.study_panel.refresh()
+
+    def study_word(self, index: int) -> None:
+        if self._analysis is None or not 0 <= index < len(self._analysis.words):
+            return
+        word = self._analysis.words[index].word
+        if not word.is_content:
+            return
+        text = self._analysis.text
+        start = word_spans(text, list(self._analysis.words))[index][0]
+        s0, s1 = sentence_span(text, start)
+        sentence = text[s0:s1]
+        whole = self._analysis.translation or "" if sentence == text else ""  # it is of the whole text
+        translation = whole or self.hover.translation(sentence)
+        self.start_studying(word.lemma, Context(sentence, start - s0, translation, self.hover.picture(text)))
+
+    def _stop_studying(self, lemma: str) -> None:
+        if self.ctx.study.remove(lemma):
+            self._know_word(lemma)  # as it was before it was marked
+        else:
+            self._refresh_study()
+
+    def _know_word(self, lemma: str) -> None:
+        self.ctx.known.add_word(lemma)
+        self.known_changed()
+
+    def _refresh_study(self) -> None:
+        self.study_panel.refresh()
+        self._update_study_count()
+
+    def _update_study_count(self) -> None:
+        total = self.study_panel.total()
+        self.tabs.setTabText(self.tabs.indexOf(self.study_panel), f"Study ({total})" if total else "Study")
+
+    def _on_tab(self, index: int) -> None:
+        if self.tabs.widget(index) is self.study_panel:
+            self.study_panel.refresh()
+            self.study_panel.setFocus()  # the answer keys
 
     def _reannotate(self) -> None:
         if self._analysis is not None:
@@ -575,6 +652,10 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         known = self.ctx.known.is_word_known(word.lemma)
         menu.addAction(f"{'Unmark' if known else 'I know'} {word.lemma}  (K)", lambda: self.toggle_known(index))
+        if self.ctx.study.is_marked(word.lemma):
+            menu.addAction(f"Stop studying {word.lemma}", lambda: self._stop_studying(word.lemma))
+        else:
+            menu.addAction(f"Study {word.lemma}  (S)", lambda: self.study_word(index))
         for kanji in kanji_in(word.surface):
             label = f"Forget kanji {kanji}" if self.ctx.known.is_kanji_known(kanji) else f"I know kanji {kanji}"
             menu.addAction(label, lambda k=kanji: self._toggle_kanji(k))
@@ -589,11 +670,12 @@ class MainWindow(QMainWindow):
         text = self._analysis.text
         self.translate_button.setEnabled(False)
         self.status("Translating…")
-        self._bg.run(lambda: translate.translate(text), self._on_translation, self._on_translate_error)
+        self._bg.run(lambda: translate.translate(text), lambda result: self._on_translation(text, result), self._on_translate_error)
 
-    def _on_translation(self, result: str) -> None:
+    def _on_translation(self, text: str, result: str) -> None:
         self.translate_button.setEnabled(True)
-        if self._analysis is not None:
+        self.fill_translation(text, result)
+        if self._analysis is not None and self._analysis.text == text:  # the reader may have moved on
             self._analysis = SentenceAnalysis(self._analysis.text, self._analysis.words, self._analysis.jlpt_counts, result)
             self._render_sentence()
             self.tabs.setCurrentIndex(1)
@@ -611,6 +693,7 @@ class MainWindow(QMainWindow):
     def _toggle_ruby(self, enabled: bool) -> None:
         self.ruby.set_show_ruby(enabled)
         self.hover.card.set_show_ruby(enabled)
+        self.study_panel.set_show_ruby(enabled)
         if self.live.overlay is not None:
             self.live.overlay.ruby.set_show_ruby(enabled)
         self.update_settings(show_furigana=enabled)
@@ -645,6 +728,8 @@ class MainWindow(QMainWindow):
             self.source.setStyleSheet(theme.japanese_css(base, percent))
         elif block == "known":
             self.known_panel.set_text_style(theme.japanese_css(base, percent))
+        elif block == "study":
+            self.study_panel.set_text_percent(percent)
         elif block == "card":
             self.hover.card.set_text_percent(percent)
         else:
@@ -669,6 +754,7 @@ class MainWindow(QMainWindow):
             "word": (self.word_view.viewport(),),
             "sentence": (self.sentence_view.viewport(),),
             "known": tuple(known),
+            "study": (self.study_panel, self.study_panel.scroll.viewport(), self.study_panel.view.viewport()),
         }
 
     def _watch_wheel(self) -> None:

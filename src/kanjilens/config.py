@@ -11,6 +11,9 @@ from . import paths
 
 log = logging.getLogger(__name__)
 
+RETENTION_RANGE = (0.7, 0.97)
+MAX_NEW_PER_DAY = 100
+
 
 @dataclass(frozen=True)
 class Region:
@@ -48,6 +51,11 @@ class Settings:
     hover_hotkey: str = "<ctrl>+<alt>+h"
     known_hotkey: str = "<ctrl>+<alt>+k"
     unknown_hotkey: str = "<ctrl>+<alt>+u"
+    # Spaced repetition of the words marked to learn.
+    study_hotkey: str = "<ctrl>+<alt>+s"
+    study_include_known: bool = False
+    study_new_per_day: int = 10
+    study_retention: float = 0.9  # wanted probability of remembering; higher = more reviews
 
     def with_changes(self, **changes) -> "Settings":
         return replace(self, **changes)
@@ -63,6 +71,12 @@ def _valid_percents(raw: object) -> dict[str, int]:
     return {str(k): int(v) for k, v in items if isinstance(v, (int, float)) and not isinstance(v, bool)}
 
 
+def _valid_number(raw: object, low: float, high: float, default: float) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not low <= raw <= high:
+        return default
+    return raw
+
+
 def _from_dict(raw: dict) -> Settings:
     known = {f.name for f in fields(Settings)}
     data = {k: v for k, v in raw.items() if k in known}
@@ -73,6 +87,10 @@ def _from_dict(raw: dict) -> Settings:
         data["overlay_pos"] = tuple(int(v) for v in data["overlay_pos"])
     if "text_percent" in data:
         data["text_percent"] = _valid_percents(data["text_percent"])
+    if "study_retention" in data:
+        data["study_retention"] = float(_valid_number(data["study_retention"], *RETENTION_RANGE, Settings.study_retention))
+    if "study_new_per_day" in data:
+        data["study_new_per_day"] = int(_valid_number(data["study_new_per_day"], 0, MAX_NEW_PER_DAY, Settings.study_new_per_day))
     if "screenshot_dirs" in data:
         data["screenshot_dirs"] = tuple(str(d) for d in data["screenshot_dirs"])
     return Settings(**data)

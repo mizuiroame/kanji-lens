@@ -37,6 +37,7 @@ class RubyView(QWidget):
     wordActivated = Signal(int)  # left click / Enter
     wordContextRequested = Signal(int, QPoint)  # right click / menu key (global pos)
     toggleKnownRequested = Signal(int)  # K key
+    studyRequested = Signal(int)  # S key
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -237,6 +238,8 @@ class RubyView(QWidget):
             self.wordActivated.emit(self._selected)
         elif key == Qt.Key.Key_K and self._selected is not None:
             self.toggleKnownRequested.emit(self._selected)
+        elif key == Qt.Key.Key_S and self._selected is not None:
+            self.studyRequested.emit(self._selected)
         elif key == Qt.Key.Key_Menu and self._selected is not None:
             rect = self.word_rect(self._selected)
             if rect is not None:

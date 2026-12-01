@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from .text.furigana import Segment, align
@@ -52,6 +52,10 @@ def _merge_plain(segments: list[Segment]) -> list[Segment]:
         else:
             merged.append(seg)
     return merged
+
+
+def without_ruby(aw: AnnotatedWord) -> AnnotatedWord:
+    return replace(aw, segments=tuple(_merge_plain([Segment(s.text, None) for s in aw.segments])))
 
 
 def to_ruby_html(words: list[AnnotatedWord]) -> str:

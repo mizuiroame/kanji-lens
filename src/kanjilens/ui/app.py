@@ -12,6 +12,7 @@ from ..dictionary.lookup import Dictionary, DictionaryUnavailable
 from ..hotkey import GlobalHotkeys
 from ..known import KnownStore
 from ..reader import Reader
+from ..study import StudyStore
 from ..text.tokenizer import default_tokenizer
 from . import first_run, theme
 from .main_window import AppContext, MainWindow
@@ -28,7 +29,8 @@ def build_context() -> AppContext:
     known = KnownStore(paths.user_db())
     reader = Reader(default_tokenizer(), known, dictionary)
     settings = config.load()
-    return AppContext(reader=reader, known=known, ocr=ocr.OcrEngine(settings.use_gpu), settings=settings)
+    study = StudyStore(paths.user_db(), retention=settings.study_retention)
+    return AppContext(reader=reader, known=known, ocr=ocr.OcrEngine(settings.use_gpu), settings=settings, study=study)
 
 
 APP_ID = "Mizuiro.KanjiLens"
@@ -102,6 +104,7 @@ def run(initial_command: str | None = None) -> int:
         settings.hover_hotkey: window.hoverHotkeyPressed.emit,
         settings.known_hotkey: window.knownHotkeyPressed.emit,
         settings.unknown_hotkey: window.unknownHotkeyPressed.emit,
+        settings.study_hotkey: window.studyHotkeyPressed.emit,
     })
     if hotkeys.start():
         window.status(f"Hotkeys: hover {settings.hover_hotkey} · capture {settings.hotkey} · live panel {settings.live_hotkey}", 6000)
@@ -122,8 +125,10 @@ def _shutdown(window: MainWindow) -> None:
     """Let in-flight OCR/translation finish (bounded), then close the databases."""
     window.live.stop()
     window.hover.stop()
+    window.study_panel.stop()
     window.background.wait(SHUTDOWN_WAIT_MS)
     window.ctx.known.close()
+    window.ctx.study.close()
     window.ctx.reader.close()
 
 

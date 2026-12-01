@@ -69,6 +69,10 @@ class Reader:
             self._levels[lemma] = self._dictionary.jlpt_level(lemma)
         return self._levels[lemma]
 
+    def entries(self, lemma: str) -> tuple[Entry, ...]:
+        """Dictionary entries of a word given on its own."""
+        return tuple(self._dictionary.lookup(lemma)) if self._dictionary is not None else ()
+
     def annotate(self, text: str) -> list[AnnotatedWord]:
         words = group(self._tokenizer.tokenize(text))
         return [annotate_word(w, self._known, self._jlpt(w)) for w in words]

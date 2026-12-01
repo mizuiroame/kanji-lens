@@ -52,6 +52,8 @@ On Linux, `scripts/install-linux.sh` does the same into `~/.local`. Window track
    - a machine **translation** of the sentence.
 4. **Ctrl+Alt+K** marks the word under the mouse as known, so its furigana disappears; press it again to unmark it. **Ctrl+Alt+U** always brings the furigana back. The card confirms each one, and the **Known words** tab of the main window lists them.
 
+**Ctrl+Alt+S** adds the word under the mouse to **Study**, with its sentence, translation and a picture of the game (in the reader: right-click, or S). The Study tab asks for each word just before you would forget it, scheduled with [FSRS](https://github.com/open-spaced-repetition/py-fsrs): Japanese first, then the reading and the meaning; click the picture to enlarge it. It can include the words you already know.
+
 While hover mode is on, the main window becomes a companion for a second monitor: the top panel keeps **everything read from the game** (click a line you missed), and the reader and the Word tab follow the mouse. It only minimises itself when it covers the game. **Furigana** and **JLPT colors** also change the hover card.
 
 How it copes with real games:

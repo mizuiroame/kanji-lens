@@ -9,12 +9,14 @@ Two timers drive it:
 
 from __future__ import annotations
 
+import io
 import logging
 import sys
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from PIL import Image
 from PySide6.QtCore import QObject, QPoint, QRect, QTimer, Signal
 from PySide6.QtGui import QCursor
 
@@ -23,6 +25,7 @@ from ..annotate import AnnotatedWord, word_at, word_spans
 from ..scene.detect import TextDetector
 from ..scene.layout import Paragraph, Scene, sentence_span
 from ..scene.tracker import SceneTracker
+from ..study import Context
 from . import detail_html, theme
 from .hover_popup import HoverCard, WordHighlight
 from .loading_overlay import LoadingOverlay
@@ -41,7 +44,8 @@ TRANSLATION_CACHE = 200
 FLASH_SECONDS = 1.8
 RECENT_HOVER_SECONDS = 3.0
 BOUNCE_SECONDS = 0.4  # two presses on one word closer than this are one press
-FOOTER_HINT = "Ctrl+Alt+K known / not known · Ctrl+Alt+U furigana back · Ctrl+Alt+H hover off"
+FOOTER_HINT = "Ctrl+Alt+S study · Ctrl+Alt+K known / not known · Ctrl+Alt+U furigana back · Ctrl+Alt+H hover off"
+NO_TRANSLATION = "(no translation)"
 TRANSLATING = "translating…"
 LOADING_MODEL = "Loading the text reader…"
 READING_SCREEN = "Reading the screen…"
@@ -52,11 +56,24 @@ MAX_NOTICE_CHARS = 90
 TRANSLATION_NOT_INSTALLED = "Offline translation not installed — run: kanjilens setup --translation"
 
 
+SNAPSHOT_PX = 1280  # long side of the picture kept with a word to study
+SNAPSHOT_QUALITY = 80
+
+
+def snapshot(image: Image.Image) -> bytes:
+    small = image.convert("RGB")  # a copy
+    small.thumbnail((SNAPSHOT_PX, SNAPSHOT_PX))
+    buffer = io.BytesIO()
+    small.save(buffer, "JPEG", quality=SNAPSHOT_QUALITY)
+    return buffer.getvalue()
+
+
 @dataclass(frozen=True)
 class _Frame:
     scene: Scene
     rect: QRect  # global logical rect the frame was grabbed from
     scale: float  # image pixels per logical pixel
+    image: Image.Image | None = None
 
 
 @dataclass(frozen=True)
@@ -98,6 +115,7 @@ class HoverSession(QObject):
         self._flash_until = 0.0
         self._hovered_at = 0.0
         self._last_shown = None
+        self._shown_image: Image.Image | None = None  # the game when the card came up
         self._last_press: tuple[str | None, float] = (None, 0.0)
         self._translation_missing = False
         self._scan = QTimer(self, interval=SCAN_INTERVAL_MS, timeout=self.scan)
@@ -129,6 +147,7 @@ class HoverSession(QObject):
         self.target = None
         self._frame = None
         self._last_shown = None
+        self._shown_image = None
         self._hide_card()
         if was_active:
             self.stateChanged.emit(False)
@@ -208,7 +227,7 @@ class HoverSession(QObject):
         session = self._session
         self.window.background.run(
             lambda: self.tracker.update(image),
-            lambda scene: self._on_scene(scene, rect, scale) if self._is_current(session) else None,
+            lambda scene: self._on_scene(scene, rect, scale, image) if self._is_current(session) else None,
             lambda message: self._on_scan_error(message) if self._is_current(session) else None,
         )
 
@@ -220,15 +239,15 @@ class HoverSession(QObject):
         self.tracker.reset()  # it remembered the old text as already announced
         return False
 
-    def _on_scene(self, scene: Scene | None, rect: QRect, scale: float) -> None:
+    def _on_scene(self, scene: Scene | None, rect: QRect, scale: float, image: Image.Image | None = None) -> None:
         self._busy = False
         if scene is None:
             self._count_empty_scan()
             if self._frame is not None:  # same text; just follow the window if it moved
-                self._frame = _Frame(self._frame.scene, rect, scale)
+                self._frame = _Frame(self._frame.scene, rect, scale, self._frame.image)
             return
         same_text = self._frame is not None and self._frame.scene.text_signature == scene.text_signature
-        self._frame = _Frame(scene, rect, scale)
+        self._frame = _Frame(scene, rect, scale, image)
         if scene.lines:
             self._end_loading()
         else:
@@ -281,6 +300,7 @@ class HoverSession(QObject):
         if hovered != self._hovered:
             try:
                 self._show(frame, hit.paragraph, words, spans, index, pos)
+                self._shown_image = frame.image
             except Exception:  # never leave the previous word's card up as if it were this one
                 log.exception("could not show %r", words[index].word.surface)
                 self._hide_card()
@@ -347,18 +367,24 @@ class HoverSession(QObject):
             return self._translations[sentence]
         if self._translation_missing:
             return TRANSLATION_NOT_INSTALLED
-        if sentence not in self._pending_translations:
-            self._pending_translations.add(sentence)
-            self.window.background.run(
-                lambda: translate.translate(sentence),
-                lambda text: self._on_translation(sentence, text),
-                lambda message: self._on_translation_error(sentence, message),
-            )
+        self.request_translation(sentence)
         return TRANSLATING
+
+    def request_translation(self, sentence: str) -> None:
+        """Compute it in the background, unless that is done, under way or impossible."""
+        if self._translation_missing or sentence in self._translations or sentence in self._pending_translations:
+            return
+        self._pending_translations.add(sentence)
+        self.window.background.run(
+            lambda: translate.translate(sentence),
+            lambda text: self._on_translation(sentence, text),
+            lambda message: self._on_translation_error(sentence, message),
+        )
 
     def _on_translation(self, sentence: str, text: str) -> None:
         self._pending_translations.discard(sentence)
-        self._translations[sentence] = text or "(no translation)"
+        self._translations[sentence] = text or NO_TRANSLATION
+        self.window.fill_translation(sentence, text)
         if len(self._translations) > TRANSLATION_CACHE:
             self._translations.pop(next(iter(self._translations)))
         # Only touch the card if it still shows this sentence (the mouse may have moved on).
@@ -405,6 +431,34 @@ class HoverSession(QObject):
             self.window.known_changed()  # main reader + this card
         else:
             self.refresh_known()  # just (re)show the confirmation, nothing else moves
+
+    def translation(self, sentence: str) -> str:
+        """What is already known of it; empty if nothing."""
+        text = self._translations.get(sentence, "")
+        return "" if text == NO_TRANSLATION else text
+
+    def picture(self, text: str) -> bytes | None:
+        """The game as it was last read, if that text is on it."""
+        frame = self._frame
+        if frame is None or frame.image is None or text not in frame.scene.text_signature:
+            return None
+        return snapshot(frame.image)
+
+    def study_hovered(self) -> None:
+        """Ctrl+Alt+S: study the word under the mouse, with the sentence and the picture it is in."""
+        lemma, last = self._hovered_lemma, self._last_shown
+        if lemma is None or last is None or not (self.card.isVisible() or self._recently_hovered()):
+            return
+        paragraph, start, _ = last
+        s0, s1 = sentence_span(paragraph.text, start)
+        sentence = paragraph.text[s0:s1]
+        picture = snapshot(self._shown_image) if self._shown_image is not None else None
+        added = self.window.start_studying(lemma, Context(sentence, start - s0, self.translation(sentence), picture))
+        message = "added to Study" if added else "already in Study"
+        self._flash = f'<span style="color:{theme.RUBY};">★ {message}</span>'
+        self._flash_lemma = lemma
+        self._flash_until = time.monotonic() + FLASH_SECONDS
+        self.refresh_known()
 
     def known_hotkey(self) -> None:
         """Ctrl+Alt+K: mark, or unmark if already known. A key bounce must not undo it."""
