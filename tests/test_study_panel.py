@@ -35,6 +35,20 @@ def furigana(panel):
     return {seg.text: seg.ruby for aw in panel.sentence.words() for seg in aw.segments if seg.ruby}
 
 
+def wait_for(condition, milliseconds=3000):
+    for _ in range(milliseconds // 10):
+        if condition():
+            return True
+        QTest.qWait(10)
+    return False
+
+
+def answer_in_sight(panel):
+    top = panel.view.y() - panel.scroll.verticalScrollBar().value()
+    room = panel.scroll.viewport().height()
+    return 0 <= top < room and (top + panel.view.height() <= room or top == 0)
+
+
 def hover_word(window, monkeypatch, char):  # noqa: F811
     window.hover.start(FakeTarget())
     settle(window)
@@ -392,15 +406,27 @@ def test_the_whole_answer_scrolls_together(window, panel):
 
 def test_answer_is_in_sight_under_a_long_sentence(window, panel):
     long = TEXT * 12
-    window.resize(900, 620)
+    window.resize(900, 800)
     window.start_studying("行く", Context(long, long.index("行")))
     assert panel.scroll.verticalScrollBar().value() == 0
     panel.reveal()
-    for _ in range(5):
-        QApplication.processEvents()
-    top = panel.view.y() - panel.scroll.verticalScrollBar().value()
-    assert 0 <= top < panel.scroll.viewport().height()
-    assert top + panel.view.height() <= panel.scroll.viewport().height() or top == 0
+    assert wait_for(lambda: answer_in_sight(panel))
+    before = panel.height()
+    window.resize(900, 620)  # the window settles later on some systems
+    assert wait_for(lambda: panel.height() < before and answer_in_sight(panel))
+
+
+def test_answer_is_not_followed_once_the_user_scrolls(window, panel):
+    long = TEXT * 12
+    window.resize(900, 620)
+    window.start_studying("行く", Context(long, long.index("行")))
+    panel.reveal()
+    assert wait_for(lambda: answer_in_sight(panel))
+    bar = panel.scroll.verticalScrollBar()
+    bar.triggerAction(bar.SliderAction.SliderToMinimum)
+    window.resize(900, 640)
+    QTest.qWait(50)
+    assert bar.value() == 0
 
 
 def test_wheel_over_the_answer_is_left_to_the_scroll_area(window, panel):

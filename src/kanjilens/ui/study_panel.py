@@ -140,6 +140,7 @@ class StudyPanel(QWidget):
         self._picture = QImage()  # of the answer on screen
         self._percent = 100
         self._revealed = False
+        self._follow = False  # keep the answer in sight, until the user scrolls
         self._shown_at = 0.0
         self._answers: list[int] = []  # reviews of this session: what can be undone
         self._learned: str | None = None
@@ -228,6 +229,9 @@ class StudyPanel(QWidget):
         column.addStretch(1)
         self.scroll = QScrollArea(widgetResizable=True)
         self.scroll.setWidget(body)
+        bar = self.scroll.verticalScrollBar()
+        bar.rangeChanged.connect(self._follow_answer)  # the layout may settle after the answer is asked for
+        bar.actionTriggered.connect(self._stop_following)
         for widget in (self.sentence, self.view, self.scroll):
             widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # so that the answer keys always reach the panel
 
@@ -347,7 +351,8 @@ class StudyPanel(QWidget):
         self._show_answer()
         self._show_sentence()
         self._update_buttons()
-        QTimer.singleShot(0, self, self._scroll_to_answer)  # once it is laid out
+        self._follow = True
+        self._follow_answer()
 
     def _show_answer(self) -> None:
         card = self._card
@@ -371,9 +376,16 @@ class StudyPanel(QWidget):
         if self._revealed and self._card is not None and not self._picture.isNull():
             PictureDialog(self._picture, self._card.lemma, self).open()
 
+    def _follow_answer(self) -> None:
+        if self._follow:
+            QTimer.singleShot(0, self, self._scroll_to_answer)  # once it is laid out
+
+    def _stop_following(self) -> None:
+        self._follow = False
+
     def _scroll_to_answer(self) -> None:
         """A long sentence must not leave the answer out of sight; it keeps the room that is left over."""
-        if self._revealed:
+        if self._revealed and self._follow:
             top, bottom = self.view.y(), self.view.y() + self.view.height()
             self.scroll.verticalScrollBar().setValue(min(top, max(0, bottom - self.scroll.viewport().height())))
 
