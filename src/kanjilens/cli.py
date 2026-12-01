@@ -23,6 +23,7 @@ from . import __version__, paths
 def _reader():
     from .dictionary.lookup import Dictionary, DictionaryUnavailable
     from .known import KnownStore
+    from .names import NameStore
     from .reader import Reader
     from .text.tokenizer import default_tokenizer
 
@@ -31,7 +32,7 @@ def _reader():
     except DictionaryUnavailable:
         dictionary = None
         print("(dictionary not installed: run `kanjilens setup` for definitions and JLPT levels)", file=sys.stderr)
-    return Reader(default_tokenizer(), KnownStore(paths.user_db()), dictionary)
+    return Reader(default_tokenizer(), KnownStore(paths.user_db()), dictionary, NameStore(paths.user_db()))
 
 
 def _print_analysis(text: str, show_definitions: bool) -> None:
@@ -66,6 +67,34 @@ def _cmd_setup(args) -> int:
         print("Installing offline translation model (ja -> en)...")
         translate.install_model()
         print("Translation model installed.")
+    if args.cat:
+        return _install_cat()
+    return 0
+
+
+def _install_cat() -> int:
+    from . import cat_download, cat_translate, config
+
+    model = cat_translate.recommended(config.load().use_gpu)
+    print(f"Downloading {model.title} ({model.size / 1e9:.1f} GB)...")
+    shown = -1
+
+    def report(done: int, total: int) -> None:
+        nonlocal shown
+        percent = done * 100 // total
+        if percent != shown:
+            shown = percent
+            print(f"\r{percent}%", end="", flush=True)
+
+    try:
+        cat_download.install(model, report)
+    except OSError as exc:
+        print(f"\nIt could not be downloaded: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nStopped; it goes on from there next time.", file=sys.stderr)
+        return 1
+    print(f"\r{model.title} installed.")
     return 0
 
 
@@ -121,6 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--force", action="store_true", help="re-download sources")
     setup.add_argument("--jmdict", help="use a local JMdict_e(.gz) file instead of downloading")
     setup.add_argument("--translation", action="store_true", help="also install the offline translation model")
+    setup.add_argument("--cat", action="store_true", help="also download CAT-Translate, a better and bigger translation model")
     read = sub.add_parser("read", help="annotate text in the terminal")
     read.add_argument("text", nargs="+")
     ocr_p = sub.add_parser("ocr", help="OCR an image file")

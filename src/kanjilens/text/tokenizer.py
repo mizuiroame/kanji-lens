@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Protocol
 
-from .chars import has_kanji, to_hiragana
+from .chars import has_kanji, is_katakana, to_hiragana
 
 _EMPTY = {"", "*"}
 
@@ -29,6 +29,26 @@ class Token:
     pos2: str = ""
     conj_type: str = ""
     conj_form: str = ""
+    name_kind: str = ""  # "given name", "surname"... for proper nouns
+
+
+MARKED_NAME = "name"  # the kind of those the user has marked
+NAME_KINDS = {
+    ("人名", "名"): "given name", ("人名", "姓"): "surname", ("人名", "一般"): "person's name",
+    ("地名", "一般"): "place name", ("地名", "国"): "place name",
+}
+
+
+def _name_kind(feat) -> str:
+    if _clean(getattr(feat, "pos2", "")) != "固有名詞":
+        return ""
+    return NAME_KINDS.get((_clean(getattr(feat, "pos3", "")), _clean(getattr(feat, "pos4", ""))), "")
+
+
+def _name_reading(feat) -> str:
+    """UniDic gives some surnames with the の they had of old (橘: タチバナノ); their lemma is the plain reading."""
+    lemma = _clean(getattr(feat, "lemma", ""))
+    return to_hiragana(lemma) if lemma and all(is_katakana(ch) for ch in lemma) else ""
 
 
 class Tokenizer(Protocol):
@@ -54,10 +74,13 @@ class FugashiTokenizer:
             feat = word.feature
             surface = word.surface
             reading = READING_OVERRIDES.get(surface) or to_hiragana(_clean(getattr(feat, "kana", ""))) or surface
+            name_kind = _name_kind(feat)
+            name_reading = _name_reading(feat) if name_kind and has_kanji(surface) else ""
+            reading = name_reading or reading
             lemma = _clean(getattr(feat, "orthBase", "")) or _clean(getattr(feat, "lemma", "")) or surface
             if has_kanji(lemma):
                 lemma_reading = (
-                    READING_OVERRIDES.get(lemma) or to_hiragana(_clean(getattr(feat, "kanaBase", ""))) or reading
+                    READING_OVERRIDES.get(lemma) or name_reading or to_hiragana(_clean(getattr(feat, "kanaBase", ""))) or reading
                 )
             else:
                 lemma_reading = lemma  # keep katakana words (チケット) as written
@@ -71,6 +94,7 @@ class FugashiTokenizer:
                     pos2=_clean(getattr(feat, "pos2", "")),
                     conj_type=_clean(getattr(feat, "cType", "")),
                     conj_form=_clean(getattr(feat, "cForm", "")),
+                    name_kind=name_kind,
                 )
             )
         return tokens

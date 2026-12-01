@@ -48,5 +48,9 @@ def to_hiragana(text: str) -> str:
     return jaconv.kata2hira(text)
 
 
+def to_romaji(kana: str) -> str:
+    return jaconv.kana2alphabet(to_hiragana(kana)).capitalize()
+
+
 def is_japanese(text: str) -> bool:
     return any(is_kanji(ch) or is_kana(ch) for ch in text)

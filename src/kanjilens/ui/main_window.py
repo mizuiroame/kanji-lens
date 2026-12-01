@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PIL import Image
@@ -14,7 +16,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QMenu,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -32,18 +33,20 @@ from .. import config, ocr, translate
 from ..capture import screen
 from ..capture.steam import screenshot_dirs
 from ..capture.watcher import ScreenshotWatcher
-from ..annotate import word_spans
+from ..annotate import word_at, word_spans
 from ..config import Region, Settings
 from ..known import KnownStore
 from ..reader import Reader, SentenceAnalysis
 from ..study import Context, StudyStore
-from ..scene.layout import sentence_span
-from ..text.chars import is_japanese, kanji_in
-from . import detail_html, theme
+from ..scene.layout import sentence_span, sentences
+from ..text.chars import is_japanese
+from . import detail_html, theme, word_menu
+from .cat_installer import CatInstaller
 from .image_canvas import ImageCanvas, crop
-from .hover_session import HoverSession
+from .hover_session import TRANSLATING, HoverSession
 from .known_panel import KnownPanel
 from .live_session import LiveSession
+from .name_dialog import NameDialog
 from .targets import RegionTarget, Target, WindowTarget
 from .window_picker import AREA_CHOICE, WindowPicker
 from .region_overlay import RegionOverlay
@@ -60,6 +63,7 @@ HIDE_BEFORE_CAPTURE_MS = 250
 DEFAULT_SIZE = (1280, 900)  # wide enough for the whole toolbar
 LEFT_SIZES = [300, 420, 180]  # log or screenshot, reader, source text
 SCREEN_MARGIN = 8
+MAX_SENTENCES = 20  # translated without being asked
 TITLE_BAR_PX = 40  # room for the frame Windows adds around the window
 READER_HINT = "Capture the screen or paste Japanese text to start"
 GAME_READER_HINT = "The text under the mouse appears here: click a word for its meaning"
@@ -186,14 +190,17 @@ class MainWindow(QMainWindow):
         self.sentence_view = QTextBrowser()
         self.translate_button = QPushButton("Translate sentence (offline)")
         self.translate_button.clicked.connect(self.translate_sentence)
-        sentence_tab = QWidget()
-        sentence_layout = QVBoxLayout(sentence_tab)
+        self.sentence_tab = QWidget()
+        sentence_layout = QVBoxLayout(self.sentence_tab)
         sentence_layout.setContentsMargins(0, 8, 0, 0)
         sentence_layout.addWidget(self.translate_button)
+        self.cat_installer = CatInstaller(self._bg, self.ctx.settings.use_gpu)
+        self.cat_installer.installed.connect(self._on_translator_installed)
+        sentence_layout.addWidget(self.cat_installer)
         sentence_layout.addWidget(self.sentence_view, 1)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.word_view, "Word")
-        self.tabs.addTab(sentence_tab, "Sentence")
+        self.tabs.addTab(self.sentence_tab, "Sentence")
         self.known_panel = KnownPanel(self.ctx.known, self.ctx.reader.level)
         self.known_panel.changed.connect(self.known_changed)
         self.tabs.addTab(self.known_panel, "Known words")
@@ -203,7 +210,7 @@ class MainWindow(QMainWindow):
         self.study_panel.changed.connect(self._update_study_count)
         self.study_panel.optionsChanged.connect(lambda known, new: self.update_settings(study_include_known=known, study_new_per_day=new))
         self.study_panel.knowRequested.connect(self._know_word)
-        self.study_panel.removeRequested.connect(self._stop_studying)
+        self.study_panel.removeRequested.connect(self.stop_studying)
         self.tabs.addTab(self.study_panel, "Study")
         self.tabs.currentChanged.connect(self._on_tab)
         self._update_study_count()
@@ -509,7 +516,8 @@ class MainWindow(QMainWindow):
             self.status("That text doesn't look like Japanese")
         self._analysis = self.ctx.reader.analyze(text)
         self.ruby.set_words(list(self._analysis.words))
-        self._render_sentence()
+        self._update_translation()
+        self._auto_translate()
         selected = self.ruby.selected_index()
         if selected is not None:
             (self.show_word if focus else self._render_word)(selected)  # the live panel never switches tabs
@@ -522,7 +530,10 @@ class MainWindow(QMainWindow):
         if self._analysis is None:
             return
         details = [self.ctx.reader.detail(aw.word) for aw in self._analysis.content_words]
-        self._set_html("sentence", detail_html.sentence_html(self._analysis, details))
+        note = "" if self._analysis.translation is not None else self._translation_note()
+        self._set_html("sentence", detail_html.sentence_html(self._analysis, details, note))
+        # Only for what doesn't come on its own: the live panel, a long text, or a failure.
+        self.translate_button.setVisible(self._analysis.translation is None and note != TRANSLATING)
 
     def known_changed(self) -> None:
         """Known words/kanji changed (from any view): refresh the reader AND the hover card."""
@@ -554,9 +565,15 @@ class MainWindow(QMainWindow):
             self._refresh_study()
         return added
 
-    def fill_translation(self, sentence: str, translation: str) -> None:
+    def on_translated(self, sentence: str, translation: str) -> None:
         if self.ctx.study.fill_translation(sentence, translation):
             self.study_panel.refresh()
+        self._update_translation(sentence)
+
+    def on_translation_failed(self, sentence: str, message: str) -> None:
+        if self._analysis is not None and sentence in self._analysis.text:
+            self.status(message)
+            self._render_sentence()
 
     def study_word(self, index: int) -> None:
         if self._analysis is None or not 0 <= index < len(self._analysis.words):
@@ -568,11 +585,10 @@ class MainWindow(QMainWindow):
         start = word_spans(text, list(self._analysis.words))[index][0]
         s0, s1 = sentence_span(text, start)
         sentence = text[s0:s1]
-        whole = self._analysis.translation or "" if sentence == text else ""  # it is of the whole text
-        translation = whole or self.hover.translation(sentence)
-        self.start_studying(word.lemma, Context(sentence, start - s0, translation, self.hover.picture(text)))
+        context = Context(sentence, start - s0, self.hover.translation(sentence), self.hover.picture(text))
+        self.start_studying(word.lemma, context)
 
-    def _stop_studying(self, lemma: str) -> None:
+    def stop_studying(self, lemma: str) -> None:
         if self.ctx.study.remove(lemma):
             self._know_word(lemma)  # as it was before it was marked
         else:
@@ -594,11 +610,15 @@ class MainWindow(QMainWindow):
         if self.tabs.widget(index) is self.study_panel:
             self.study_panel.refresh()
             self.study_panel.setFocus()  # the answer keys
+        self._auto_translate()
 
     def _reannotate(self) -> None:
         if self._analysis is not None:
-            selected = self.ruby.selected_index()
-            self._analysis = self.ctx.reader.analyze(self._analysis.text, self._analysis.translation)
+            text, selected = self._analysis.text, self.ruby.selected_index()
+            start = word_spans(text, list(self._analysis.words))[selected][0] if selected is not None else None
+            self._analysis = self.ctx.reader.analyze(text, self._analysis.translation)
+            if start is not None:  # a name may have joined some words
+                selected = word_at(word_spans(text, list(self._analysis.words)), start)
             self.ruby.set_words(list(self._analysis.words))
             self.ruby.select(selected)
             self._render_sentence()
@@ -636,7 +656,7 @@ class MainWindow(QMainWindow):
             self.status(f"{word.lemma}: marked known", 3000)
         self.known_changed()
 
-    def _toggle_kanji(self, kanji: str) -> None:
+    def toggle_kanji(self, kanji: str) -> None:
         if self.ctx.known.is_kanji_known(kanji):
             self.ctx.known.remove_kanji(kanji)
         else:
@@ -644,46 +664,73 @@ class MainWindow(QMainWindow):
         self.known_changed()
 
     def word_menu(self, index: int, pos: QPoint) -> None:
-        if self._analysis is None:
-            return
-        word = self._analysis.words[index].word
-        if not word.is_content:
-            return
-        menu = QMenu(self)
-        known = self.ctx.known.is_word_known(word.lemma)
-        menu.addAction(f"{'Unmark' if known else 'I know'} {word.lemma}  (K)", lambda: self.toggle_known(index))
-        if self.ctx.study.is_marked(word.lemma):
-            menu.addAction(f"Stop studying {word.lemma}", lambda: self._stop_studying(word.lemma))
-        else:
-            menu.addAction(f"Study {word.lemma}  (S)", lambda: self.study_word(index))
-        for kanji in kanji_in(word.surface):
-            label = f"Forget kanji {kanji}" if self.ctx.known.is_kanji_known(kanji) else f"I know kanji {kanji}"
-            menu.addAction(label, lambda k=kanji: self._toggle_kanji(k))
-        menu.addSeparator()
-        menu.addAction("Copy word", lambda: QGuiApplication.clipboard().setText(word.lemma))
-        menu.addAction("Copy sentence", lambda: QGuiApplication.clipboard().setText(self._analysis.text))
-        menu.exec(pos)
+        menu = word_menu.build(self, index)
+        if menu is not None:
+            menu.exec(pos)
 
+    # --- names -------------------------------------------------------------
+    def ask_name(self, text: str, start: int) -> None:
+        """The user says that the word there is a name, and how it is read."""
+        names = self.ctx.reader.names
+        dialog = NameDialog(text, self.ctx.reader.name_candidates(text, start), self)
+        if dialog.exec() == NameDialog.DialogCode.Accepted:
+            self._change_names(lambda: names.add(dialog.name, dialog.reading), f"{dialog.name}: a name, read {dialog.reading}")
+
+    def forget_name(self, name: str) -> None:
+        self._change_names(lambda: self.ctx.reader.names.remove(name), f"{name}: not marked as a name")
+
+    def _change_names(self, change: Callable[[], None], message: str) -> None:
+        try:
+            change()
+        except (sqlite3.Error, ValueError) as exc:
+            log.warning("names not changed: %s", exc)
+            self.status(f"Could not save the name: {exc}")
+            return
+        self._reannotate()
+        self._translate_again()
+        self.hover.refresh_known()
+        self._refresh_study()
+        self.status(message, 4000)
+
+    # --- translation of the reader's text ----------------------------------
     def translate_sentence(self) -> None:
-        if self._analysis is None:
+        """Translate the text of the reader, one sentence at a time as the hover card does."""
+        if self._analysis is None or self._analysis.translation is not None:
             return
-        text = self._analysis.text
-        self.translate_button.setEnabled(False)
-        self.status("Translating…")
-        self._bg.run(lambda: translate.translate(text), lambda result: self._on_translation(text, result), self._on_translate_error)
+        for sentence in sentences(self._analysis.text):
+            self.hover.request_translation(sentence)
+        self._update_translation()
 
-    def _on_translation(self, text: str, result: str) -> None:
-        self.translate_button.setEnabled(True)
-        self.fill_translation(text, result)
-        if self._analysis is not None and self._analysis.text == text:  # the reader may have moved on
-            self._analysis = SentenceAnalysis(self._analysis.text, self._analysis.words, self._analysis.jlpt_counts, result)
+    def _auto_translate(self) -> None:
+        """Without being asked while the Sentence tab is in view; the live panel's text is still being written."""
+        if self._analysis is None or self.tabs.currentWidget() is not self.sentence_tab or self.live.active:
+            return
+        if len(sentences(self._analysis.text)) <= MAX_SENTENCES:
+            self.translate_sentence()
+
+    def _update_translation(self, sentence: str | None = None) -> None:
+        """Show the translation once all its sentences have theirs; ``sentence`` is the one that has just come."""
+        analysis = self._analysis
+        if analysis is None or (sentence is not None and sentence not in analysis.text):
+            return
+        parts = [self.hover.translation_state(s)[0] for s in sentences(analysis.text)]
+        if parts and all(part is not None for part in parts):
+            self._analysis = replace(analysis, translation=" ".join(parts))
+        self._render_sentence()
+
+    def _translation_note(self) -> str:
+        notes = [self.hover.translation_state(s)[1] for s in sentences(self._analysis.text)]
+        return TRANSLATING if TRANSLATING in notes else next((n for n in notes if n), "")
+
+    def _on_translator_installed(self) -> None:
+        self._bg.run(translate.reset, lambda _: self._translate_again(), self.status)  # it may wait for a translation
+
+    def _translate_again(self) -> None:
+        self.hover.forget_translations()
+        if self._analysis is not None:
+            self._analysis = replace(self._analysis, translation=None)
             self._render_sentence()
-            self.tabs.setCurrentIndex(1)
-        self.status("", 0)
-
-    def _on_translate_error(self, message: str) -> None:
-        self.translate_button.setEnabled(True)
-        self.status(message)
+            self._auto_translate()
 
     # --- view options ------------------------------------------------------
     def open_known(self) -> None:

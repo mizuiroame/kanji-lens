@@ -34,7 +34,7 @@ class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_opener = urllib.request.build_opener(_HttpsOnlyRedirects)
+opener = urllib.request.build_opener(_HttpsOnlyRedirects)
 
 
 def http_download(url: str, dest: Path) -> None:
@@ -43,7 +43,7 @@ def http_download(url: str, dest: Path) -> None:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     tmp = dest.with_suffix(dest.suffix + ".part")
     try:
-        with _opener.open(request, timeout=TIMEOUT_S) as response, open(tmp, "wb") as out:
+        with opener.open(request, timeout=TIMEOUT_S) as response, open(tmp, "wb") as out:
             total = 0
             while chunk := response.read(CHUNK):
                 total += len(chunk)

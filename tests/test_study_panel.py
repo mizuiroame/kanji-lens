@@ -128,7 +128,7 @@ def test_translation_of_an_earlier_text_does_not_land_on_the_next(window, monkey
     window.translate_sentence()
     window.show_text("映画を見た。")
     jobs[0][1]("I want to go.")
-    assert window._analysis.translation is None and window.translate_button.isEnabled()
+    assert window._analysis.translation is None
     assert window.ctx.study.card("映画").translation == ""
     assert window.ctx.study.card("行く").translation == "I want to go."
 
@@ -262,7 +262,7 @@ def test_undo_never_reaches_answers_of_an_earlier_session(window, panel):
     window.start_studying("行く", Context())
     panel.reveal()
     panel.answer(Rating.Easy)
-    window._stop_studying("行く")  # from the reader's menu
+    window.stop_studying("行く")  # from the reader's menu
     panel.undo()
     assert window.ctx.study.card("古い").reviewed and not panel.undo_button.isEnabled()
 

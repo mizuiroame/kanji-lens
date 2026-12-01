@@ -62,7 +62,7 @@ def qapp():
 @pytest.fixture
 def window(qapp, tokenizer, known, dictionary, monkeypatch):
     monkeypatch.setattr("kanjilens.config.save", lambda settings, path=None: None)
-    monkeypatch.setattr("kanjilens.translate.translate", lambda text: "I want to go to Japan.")
+    monkeypatch.setattr("kanjilens.translate.translate", lambda text, spelled_out="": "I want to go to Japan.")
     win = MainWindow(AppContext(Reader(tokenizer, known, dictionary), known, LineOcr(), Settings(watch_screenshots=False)))
     win.hover.tracker._detector = FakeDetector([LINE])
     yield win

@@ -7,10 +7,11 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
-from .. import config, ipc, ocr, paths
+from .. import config, ipc, ocr, paths, translate
 from ..dictionary.lookup import Dictionary, DictionaryUnavailable
 from ..hotkey import GlobalHotkeys
 from ..known import KnownStore
+from ..names import NameStore
 from ..reader import Reader
 from ..study import StudyStore
 from ..text.tokenizer import default_tokenizer
@@ -27,8 +28,9 @@ def build_context() -> AppContext:
         log.warning("%s", exc)
         dictionary = None
     known = KnownStore(paths.user_db())
-    reader = Reader(default_tokenizer(), known, dictionary)
+    reader = Reader(default_tokenizer(), known, dictionary, NameStore(paths.user_db()))
     settings = config.load()
+    translate.configure(settings.use_gpu)
     study = StudyStore(paths.user_db(), retention=settings.study_retention)
     return AppContext(reader=reader, known=known, ocr=ocr.OcrEngine(settings.use_gpu), settings=settings, study=study)
 
@@ -126,6 +128,7 @@ def _shutdown(window: MainWindow) -> None:
     window.live.stop()
     window.hover.stop()
     window.study_panel.stop()
+    window.cat_installer.stop()
     window.background.wait(SHUTDOWN_WAIT_MS)
     window.ctx.known.close()
     window.ctx.study.close()

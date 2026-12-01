@@ -171,6 +171,17 @@ def sentence_span(text: str, offset: int) -> tuple[int, int]:
     return start, len(text)
 
 
+def sentences(text: str) -> list[str]:
+    """The sentences of a text, as ``sentence_span`` gives them."""
+    found, start = [], 0
+    while start < len(text):
+        start, end = sentence_span(text, start)
+        if text[start:end].strip():
+            found.append(text[start:end])
+        start = end
+    return found
+
+
 @dataclass(frozen=True)
 class Hit:
     paragraph: Paragraph

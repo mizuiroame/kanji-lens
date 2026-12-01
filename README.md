@@ -8,7 +8,7 @@ Read Japanese in PC games: **point the mouse at any word in the game** and get i
 - **Furigana only where you need it.** Mark words or single kanji as known and their furigana disappears, in every conjugation.
 - **Offline dictionary** (JMdict, 200k+ entries) with grammar of the inflected form (〜ている, 〜られる, 〜てくれ…).
 - **JLPT level** (N5–N1) of every word.
-- **Sentence translation**, offline and approximate (Argos Translate).
+- **Sentence translation**, offline and approximate: Argos Translate, or **CAT-Translate**, much better with dialogue (a download from the Sentence tab, 1.4 GB, or 3.4 GB if your NVIDIA card has 10 GB or more).
 - Never takes clicks or focus from the game.
 
 Windows 10/11 is the tested platform. Linux (X11) should work but hasn't been tested on real hardware yet.
@@ -54,6 +54,8 @@ On Linux, `scripts/install-linux.sh` does the same into `~/.local`. Window track
 
 **Ctrl+Alt+S** adds the word under the mouse to **Study**, with its sentence, translation and a picture of the game (in the reader: right-click, or S). The Study tab asks for each word just before you would forget it, scheduled with [FSRS](https://github.com/open-spaced-repetition/py-fsrs): Japanese first, then the reading and the meaning; click the picture to enlarge it. It can include the words you already know.
 
+**Names** of people are shown as names, not as the word they sound like (あゆみ is Ayumi, not "walking"), and CAT-Translate gets them the way they are read. When the tokenizer misses one or the story reads it its own way (空木 = Utsugi), right-click it in the reader and choose **It's a name…**; the reading can be typed in kana or in our alphabet, and from then on it is used everywhere.
+
 While hover mode is on, the main window becomes a companion for a second monitor: the top panel keeps **everything read from the game** (click a line you missed), and the reader and the Word tab follow the mouse. It only minimises itself when it covers the game. **Furigana** and **JLPT colors** also change the hover card.
 
 How it copes with real games:
@@ -96,11 +98,13 @@ game window ─► PP-OCRv3 text detector ─► drop furigana, merge fragments,
 
 Your data lives in `%APPDATA%\kanjilens`, or `~/.local/share/kanjilens` on Linux:
 - `dictionary.sqlite`
-- `user.sqlite` (your known words)
+- `user.sqlite` (your known words, study cards and names)
 - `settings.json`
 - `kanjilens.log`
 
 With an NVIDIA GPU a full screen is read in about 0.4 s instead of 2.7 s (RTX 4070), using about 1 GB of video memory. If the game leaves too little, KanjiLens continues on the CPU. Set `use_gpu` to `false` in `settings.json` to always use the CPU.
+
+**CAT-Translate** takes 4.4 GB of video memory (3.3B) or 1.8 GB (1.4B). If the game leaves too little, or without an NVIDIA card, it runs on the CPU, in about a second a sentence. To go back to Argos, delete `models` from the data folder. `kanjilens setup --cat` downloads it too.
 
 Hotkeys can be changed in `settings.json` (`hover_hotkey`, `known_hotkey`, `unknown_hotkey`, `hotkey`, `live_hotkey`).
 
@@ -129,6 +133,7 @@ KanjiLens code: MIT (see `LICENSE`). Downloaded at setup time, not redistributed
 - **UniDic-lite**: BSD
 - **fugashi**: MIT
 - **Argos Translate**: MIT
+- **CAT-Translate** (CyberAgent AI Lab, based on Sarashina2.2 by SB Intuitions): MIT. The one exception: copies converted to CTranslate2 are in this repo's `cat-translate-1` release, with their license
 - **PySide6/Qt**: LGPLv3
 
 The screenshot above is an original scene made for this README.

@@ -35,7 +35,8 @@ def word_html(detail: WordDetail, known_word: bool, known_kanji: set[str]) -> st
         notes = "".join(f"<li>{escape(n)}</li>" for n in detail.grammar)
         parts.append(f'<p style="color:{theme.PAPER_DIM}; margin-bottom:0;">GRAMMAR</p><ul style="margin-top:2px;">{notes}</ul>')
 
-    if not detail.entries:
+    parts.append(_name(detail))
+    if not detail.entries and not detail.name:
         parts.append(f'<p style="color:{theme.PAPER_DIM};">No dictionary entry found.</p>')
     for entry in detail.entries[:3]:
         other_forms = [f for f in (*entry.kanji, *entry.readings) if f not in (word.lemma, word.lemma_reading)]
@@ -64,6 +65,15 @@ def word_html(detail: WordDetail, known_word: bool, known_kanji: set[str]) -> st
 SHORT_GLOSSES = 3
 
 
+def _name(detail: WordDetail) -> str:
+    """A name is not what the same sound means as a word (あゆみ isn't "walking")."""
+    if not detail.name:
+        return ""
+    meaning = f'<p style="color:{theme.PAPER_DIM}; margin:8px 0 0 0;">As an ordinary word:</p>' if detail.entries else ""
+    return (f'<p style="font-size:14pt; color:{theme.PAPER}; margin:8px 0 0 0;">{escape(detail.name)} '
+            f'<span style="font-size:10pt; color:{theme.PAPER_DIM};">{escape(detail.name_kind)}</span></p>{meaning}')
+
+
 def _breakdown(details: list[WordDetail]) -> str:
     """Word-by-word table: the sentence-level dictionary."""
     rows = []
@@ -72,6 +82,8 @@ def _breakdown(details: list[WordDetail]) -> str:
         color = theme.JLPT_COLORS.get(detail.jlpt, theme.UNLEVELED) if detail.jlpt else theme.UNLEVELED
         level = f"N{detail.jlpt}" if detail.jlpt else "–"
         gloss = "; ".join(detail.entries[0].senses[0].glosses[:SHORT_GLOSSES]) if detail.entries else "—"
+        if detail.name:
+            gloss = f"{detail.name} ({detail.name_kind})"
         head = escape(word.surface)
         if word.surface != word.lemma:
             head += f'<br><span style="color:{theme.PAPER_DIM}; font-size:14pt;">← {escape(word.lemma)}</span>'
@@ -89,7 +101,8 @@ def _breakdown(details: list[WordDetail]) -> str:
     return f'<p style="color:{theme.PAPER_DIM};">WORD BY WORD</p><table width="100%">{"".join(rows)}</table>'
 
 
-def sentence_html(analysis: SentenceAnalysis, details: list[WordDetail] | None = None) -> str:
+def sentence_html(analysis: SentenceAnalysis, details: list[WordDetail] | None = None, note: str = "") -> str:
+    """``note`` stands where the translation will be."""
     total = sum(analysis.jlpt_counts.values())
     rows = []
     for label in LEVEL_ORDER:
@@ -104,8 +117,10 @@ def sentence_html(analysis: SentenceAnalysis, details: list[WordDetail] | None =
             f'<td style="padding-right:8px;">{count}</td><td style="color:{theme.PAPER_DIM};">{pct}%</td></tr>'
         )
     parts = []
-    if analysis.translation:
-        parts.append(f'<p style="color:{theme.PAPER_DIM};">TRANSLATION (machine, offline — approximate)</p><p style="font-size:12pt;">{escape(analysis.translation)}</p>')
+    if analysis.translation or note:
+        text = (f'<p style="font-size:15pt; color:{theme.PAPER};">{escape(analysis.translation)}</p>' if analysis.translation
+                else f'<p style="color:{theme.PAPER_DIM};">{escape(note)}</p>')
+        parts.append(f'<p style="color:{theme.PAPER_DIM}; margin-bottom:0;">TRANSLATION (machine, approximate)</p>{text}')
     if details:
         parts.append(_breakdown(details))
     parts.append(f'<p style="color:{theme.PAPER_DIM};">SENTENCE LEVEL</p><table>{"".join(rows)}</table>')
@@ -181,8 +196,9 @@ def hover_html(detail: WordDetail, known_word: bool) -> str:
         if detail.grammar:
             bits.append(f'<span style="color:{theme.RUBY};">{escape(" · ".join(detail.grammar))}</span>')
         parts.append(f'<div style="color:{theme.PAPER_DIM}; margin-top:4px;">{"<br>".join(bits)}</div>')
+    parts.append(_name(detail))
     if detail.entries:
         parts.append(_senses(detail.entries[0]))
-    else:
+    elif not detail.name:
         parts.append(f'<p style="color:{theme.PAPER_DIM};">No dictionary entry found.</p>')
     return "".join(parts)
