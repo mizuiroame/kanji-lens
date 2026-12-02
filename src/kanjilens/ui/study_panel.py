@@ -42,7 +42,15 @@ from ..config import MAX_NEW_PER_DAY
 from ..dictionary.lookup import Entry
 from ..known import KnownStore
 from ..reader import Reader, WordDetail
-from ..study import Rating, StudyCard, StudyStore, short_interval
+from ..study import (
+    AHEAD_DAYS,
+    FORGOTTEN_DAYS,
+    Practice,
+    Rating,
+    StudyCard,
+    StudyStore,
+    short_interval,
+)
 from . import detail_html, theme
 from .ruby_view import RubyView
 from .text_size import scaled_html
@@ -58,7 +66,15 @@ MAX_ANSWER_MS = 60_000  # the user left; that isn't thinking time
 RATING_NAMES = {Rating.Again: "Again", Rating.Hard: "Hard", Rating.Good: "Good", Rating.Easy: "Easy"}
 EMPTY = ("Nothing to study yet. Point at a word in the game and press Ctrl+Alt+S, "
          "or right-click a word in the reader.")
-DONE = "Done for now. New cards and reviews will appear here when it's time."
+DONE = ("Done for now. New cards and reviews will appear here when it's time. "
+        "To go through words again now, use Practice.")
+PRACTICE_NAMES = {
+    Practice.FORGOTTEN: f"Words I forgot lately (last {FORGOTTEN_DAYS} days)",
+    Practice.AHEAD: f"Review ahead (the next {AHEAD_DAYS} days)",
+    Practice.ALL: "All my words, mixed",
+}
+NOTHING_TO_PRACTICE = "No words to practise that way yet."
+PRACTICE_DONE = "Practice done. Your reviews come back as before."
 
 
 def front_html(card: StudyCard) -> str:
@@ -167,6 +183,16 @@ class StudyPanel(QWidget):
         self._requeue()
 
     # --- construction ------------------------------------------------------
+    def _practice_menu(self) -> QToolButton:
+        button = QToolButton(text="Practice", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup,
+                             toolTip="Go through words again now; it doesn't change when they come back")
+        menu = QMenu(button)
+        for kind, name in PRACTICE_NAMES.items():
+            menu.addAction(name, lambda k=kind: self.start_practice(k))
+        button.setMenu(menu)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        return button
+
     def _anki_menu(self) -> QToolButton:
         button = QToolButton(text="Anki", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup,
                              toolTip="Your Study words in Anki, with their sentence and picture")
@@ -199,9 +225,15 @@ class StudyPanel(QWidget):
         self.notice = QLabel(wordWrap=True)
         self.know_button = QPushButton("Mark as known")
         self.know_button.clicked.connect(self._know)
+        self.end_practice_button = QPushButton("End practice")
+        self.end_practice_button.clicked.connect(lambda: self.end_practice())
+        self.end_practice_button.hide()
+        self._practice: list[str] | None = None  # the words still to practise, while practising
+        self._message = ""
         notice = QHBoxLayout()
         notice.addWidget(self.notice, 1)
         notice.addWidget(self.know_button)
+        notice.addWidget(self.end_practice_button)
 
         self.show_button = QPushButton("Show answer  (Space)")
         self.show_button.clicked.connect(self.reveal)
@@ -228,11 +260,13 @@ class StudyPanel(QWidget):
         self.remove_button = QPushButton("Stop studying this word")
         self.remove_button.clicked.connect(self.remove)
         self.anki_button = self._anki_menu()
+        self.practice_button = self._practice_menu()
         more = QHBoxLayout()
         more.addWidget(self.undo_button)
         more.addWidget(self.voice_button)
         more.addWidget(self.say_button)
         more.addStretch(1)
+        more.addWidget(self.practice_button)
         more.addWidget(self.anki_button)
         more.addWidget(self.remove_button)
 
@@ -244,7 +278,7 @@ class StudyPanel(QWidget):
         layout.addLayout(notice)
         layout.addLayout(answers)
         layout.addLayout(more)
-        for button in (self.show_button, self.undo_button, self.remove_button, self.voice_button, self.say_button, self.know_button, *self.rating_buttons.values()):
+        for button in (self.show_button, self.undo_button, self.remove_button, self.voice_button, self.say_button, self.end_practice_button, self.know_button, *self.rating_buttons.values()):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space must not press the last button again
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._shortcut("Ctrl+Z", self.undo)
@@ -293,6 +327,9 @@ class StudyPanel(QWidget):
     def refresh(self) -> None:
         """The queue may have changed, but the card on screen stays until it is answered or no longer studied."""
         self._update_counts()
+        if self._practice is not None:
+            self._refresh_practice()
+            return
         if self._card is None or not self._still_there(self._card.lemma):
             self._show(self._store.next_card(**self._queue()))
         else:
@@ -352,19 +389,29 @@ class StudyPanel(QWidget):
 
     def _update_buttons(self) -> None:
         self.show_button.setVisible(self._card is not None and not self._revealed)
-        previews = self._store.preview(self._card.lemma) if self._card is not None and self._revealed else {}
+        answering = self._card is not None and self._revealed
+        previews = self._store.preview(self._card.lemma) if answering and self._practice is None else {}
         for rating, button in self.rating_buttons.items():
-            button.setVisible(bool(previews))
-            if previews:
-                button.setText(f"{RATING_NAMES[rating]}\n{short_interval(previews[rating])}")
+            button.setVisible(answering)
+            if answering:
+                interval = f"\n{short_interval(previews[rating])}" if previews else ""
+                button.setText(f"{RATING_NAMES[rating]}{interval}")
                 button.setToolTip(f"Key {int(rating)}")
-        self.undo_button.setEnabled(bool(self._answers))
+        self.undo_button.setEnabled(bool(self._answers) and self._practice is None)
         self.voice_button.setVisible(self._voice() is not None)
         self.say_button.setVisible(self._card is not None and self._revealed)
         self.remove_button.setVisible(self._card is not None and self._store.is_marked(self._card.lemma))
-        self.notice.setText(f"You remember {self._learned} well by now." if self._learned else "")
-        self.notice.setVisible(self._learned is not None)
-        self.know_button.setVisible(self._learned is not None)
+        practising = self._practice is not None
+        if practising:
+            text = (f"Practice: {len(self._practice)} to go. These answers don't change when words come back.")
+        elif self._learned:
+            text = f"You remember {self._learned} well by now."
+        else:
+            text = self._message
+        self.notice.setText(text)
+        self.notice.setVisible(bool(text))
+        self.know_button.setVisible(self._learned is not None and not practising)
+        self.end_practice_button.setVisible(practising)
 
     def _detail(self, card: StudyCard) -> WordDetail | None:
         """Dictionary data of the word as it is in its sentence (or on its own)."""
@@ -414,6 +461,7 @@ class StudyPanel(QWidget):
     def reveal(self) -> None:
         if self._card is None or self._revealed:
             return
+        self._message = ""
         self._revealed = True
         self._learned = None
         self._card = self._store.card(self._card.lemma) or self._card  # its translation may have come
@@ -462,6 +510,10 @@ class StudyPanel(QWidget):
     def answer(self, rating: Rating) -> None:
         if self._card is None or not self._revealed:
             return
+        if self._practice is not None:
+            self._answer_practice(rating)
+            return
+        self._message = ""
         lemma, was_learned = self._card.lemma, self._card.learned
         elapsed = min(MAX_ANSWER_MS, round((time.monotonic() - self._shown_at) * 1000))
         card = self._store.review(lemma, rating, elapsed)
@@ -470,6 +522,8 @@ class StudyPanel(QWidget):
         self._next()
 
     def undo(self) -> None:
+        if self._practice is not None:  # practice answers have nothing to take back; never a real one meanwhile
+            return
         lemma = None
         while self._answers and lemma is None:  # skip answers of words removed since
             *rest, review_id = self._answers
@@ -487,10 +541,55 @@ class StudyPanel(QWidget):
 
     def _next(self, lemma: str | None = None) -> None:
         self._revealed = False
+        self._message = ""
         card = (self._store.card(lemma) or self._store.unseen(lemma)) if lemma and self._still_there(lemma) else None
         self._show(card or self._store.next_card(**self._queue()))
         self._update_counts()
         self.changed.emit()
+
+    # --- practice ------------------------------------------------------------------
+    @property
+    def practicing(self) -> bool:
+        """Each Study tab practises on its own (the game panel's too); nothing is shared but the store."""
+        return self._practice is not None
+
+    def start_practice(self, kind: Practice) -> None:
+        words = self._store.practice(kind)
+        self._learned = None
+        if not words:
+            self._message = NOTHING_TO_PRACTICE
+            self._update_buttons()
+            return
+        self._practice, self._message = words, ""
+        self._show_practice()
+
+    def end_practice(self, done: bool = False) -> None:
+        self._practice = None
+        self._message = PRACTICE_DONE if done else ""
+        self._show(self._store.next_card(**self._queue()))
+        self._update_counts()
+
+    def _show_practice(self) -> None:
+        while self._practice and self._store.card(self._practice[0]) is None:  # removed meanwhile
+            self._practice = self._practice[1:]
+        if not self._practice:
+            self.end_practice(done=True)
+            return
+        self._show(self._store.card(self._practice[0]))
+
+    def _answer_practice(self, rating: Rating) -> None:
+        """Again: once more at the end; the rest are done. Nothing moves in the schedule."""
+        lemma = self._card.lemma
+        self._store.practiced(lemma, rating)
+        rest = self._practice[1:]
+        self._practice = [*rest, lemma] if rating == Rating.Again else rest
+        self._show_practice()
+
+    def _refresh_practice(self) -> None:
+        if self._card is None or self._store.card(self._card.lemma) is None:  # known meanwhile: practised all the same
+            self._show_practice()
+        else:
+            self._update_buttons()
 
     def _know(self) -> None:
         lemma, self._learned = self._learned, None
@@ -504,6 +603,10 @@ class StudyPanel(QWidget):
         self._requeue()
 
     def _requeue(self) -> None:
+        if self._practice is not None:
+            self._update_counts()
+            self.changed.emit()
+            return
         if self._revealed and self._card is not None and self._still_there(self._card.lemma):
             self._update_counts()  # being answered
         else:

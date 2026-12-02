@@ -8,16 +8,18 @@ live in the user database next to the known words.
 from __future__ import annotations
 
 import json
+import random
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from enum import Enum
 from functools import cached_property
 from pathlib import Path
 
 from fsrs import Card, Rating, Scheduler, State
 
-__all__ = ["Context", "Counts", "Rating", "StudyCard", "StudyStore", "day_start", "short_interval"]
+__all__ = ["Context", "Counts", "Practice", "Rating", "StudyCard", "StudyStore", "day_start", "short_interval"]
 
 DEFAULT_RETENTION = 0.9
 NEW_PER_DAY = 10
@@ -25,6 +27,18 @@ LEARNED_DAYS = 21  # stability from which a word counts as learned (Anki's "matu
 LEARN_AHEAD = timedelta(minutes=20)  # with nothing else left, don't make the user wait for a learning step
 DAY_STARTS_HOUR = 4  # local time: a session past midnight still belongs to the evening
 MAX_DAYS = 3650
+FORGOTTEN_DAYS = 7  # "forgotten lately": answered Again within this many days
+AHEAD_DAYS = 7  # reviews that far ahead can be practised now
+
+
+class Practice(Enum):
+    """Words to go through again beyond the day's reviews (Anki's Custom Study). Never changes when they come back."""
+
+    FORGOTTEN = "forgotten"
+    AHEAD = "ahead"
+    ALL = "all"
+
+
 MARKED, FROM_KNOWN = "marked", "known"
 
 _SCHEMA = """
@@ -50,6 +64,9 @@ CREATE TABLE IF NOT EXISTS study_reviews (
     state_before TEXT
 );
 CREATE INDEX IF NOT EXISTS study_reviews_lemma ON study_reviews(lemma, reviewed);
+-- Practice beyond the day's reviews: kept apart, it never moves a word's next review.
+CREATE TABLE IF NOT EXISTS study_practice (lemma TEXT NOT NULL, rating INTEGER NOT NULL, practiced REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS study_practice_lemma ON study_practice(lemma, practiced);
 -- Words removed on the day they were started: they still count for that day's new words.
 CREATE TABLE IF NOT EXISTS study_gone (first_reviewed REAL NOT NULL);
 """
@@ -233,6 +250,7 @@ class StudyStore:
                 self._conn.execute("INSERT INTO study_gone(first_reviewed) VALUES (?)", (first,))
             self._conn.execute("DELETE FROM study_cards WHERE lemma = ?", (lemma,))
             self._conn.execute("DELETE FROM study_reviews WHERE lemma = ?", (lemma,))
+            self._conn.execute("DELETE FROM study_practice WHERE lemma = ?", (lemma,))
         return bool(row and row[0])
 
     def card(self, lemma: str) -> StudyCard | None:
@@ -332,6 +350,31 @@ class StudyStore:
                 (lemma, int(rating), now.timestamp(), duration_ms, before.state if before else None),
             )
         return self.card(lemma)
+
+    # --- practice ----------------------------------------------------------
+    def practice(self, kind: Practice) -> list[str]:
+        """The words to practise, in the order to ask them."""
+        now = self._clock()
+        started = [c for c in self._active(frozenset(), include_known=False) if c.reviewed]
+        if kind is Practice.FORGOTTEN:
+            since = (now - timedelta(days=FORGOTTEN_DAYS)).timestamp()
+            rows = self._conn.execute(
+                "SELECT lemma FROM study_reviews WHERE rating = ? AND reviewed >= ? "
+                "GROUP BY lemma ORDER BY MAX(reviewed) DESC", (int(Rating.Again), since))
+            wanted = {c.lemma for c in started}
+            return [row[0] for row in rows if row[0] in wanted]
+        if kind is Practice.AHEAD:
+            today_ends, until = day_end(now), now + timedelta(days=AHEAD_DAYS)
+            return [c.lemma for c in started if c.in_review and today_ends <= c.due < until]  # already by due
+        words = [c.lemma for c in started]
+        random.shuffle(words)
+        return words
+
+    def practiced(self, lemma: str, rating: Rating) -> None:
+        """A practice answer, only logged (for statistics later): the word's schedule stays as it is."""
+        with self._conn:
+            self._conn.execute("INSERT INTO study_practice(lemma, rating, practiced) VALUES (?, ?, ?)",
+                               (lemma, int(rating), self._clock().timestamp()))
 
     def last_review(self) -> int | None:
         return self._conn.execute("SELECT MAX(id) FROM study_reviews").fetchone()[0]

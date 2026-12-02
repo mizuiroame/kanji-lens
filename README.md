@@ -57,6 +57,8 @@ On Linux, `scripts/install-linux.sh` does the same into `~/.local`. Window track
 
 **Ctrl+Alt+S** adds the word under the mouse to **Study**, with its sentence, translation and a picture of the game (in the reader: right-click, or S). The Study tab asks for each word just before you would forget it, scheduled with [FSRS](https://github.com/open-spaced-repetition/py-fsrs): Japanese first, then the reading and the meaning; click the picture to enlarge it. It can include the words you already know.
 
+**Practice** goes through words again whenever you want, as Anki's Custom Study: the words you forgot lately, the reviews of the coming week, or all your words mixed. Practice answers never change when a word comes back, so the schedule stays right.
+
 With the answer, **▶ Voice** (V) plays **the game saying that line**: while hover is on, the last seconds of sound stay in memory, and only the line of a word you add is kept with it (a few KB; it can be turned off in Settings). **Say** (S) has Windows read the word aloud; it needs Windows' free Japanese voice, and the first time it is missing KanjiLens opens Speech settings so you can add it.
 
 **Anki**: the **Anki** button of Study sends every word to Anki through the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on while Anki is open, or saves them as a deck file (`.apkg`) to import. Each note has the word, its reading and meanings, the sentence with the word in bold, its translation, the picture and the voice of the game, in the deck *KanjiLens*. With Anki open, each word you add goes there too (Settings → Study); sending again updates a word instead of making it twice.
