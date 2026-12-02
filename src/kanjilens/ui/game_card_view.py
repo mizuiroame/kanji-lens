@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..annotate import AnnotatedWord
+from ..text.align import highlighted_html
 from ..text.grammar_notes import GrammarNote
 from . import theme
 from .ruby_view import RubyView
@@ -37,6 +38,8 @@ class CardContent:
     notes: tuple[GrammarNote, ...]
     study: tuple[tuple[int, str], ...]  # (word index, lemma) for the "+ word" buttons
     studying: frozenset[str] = frozenset()  # lemmas added from this card
+    focus: int | None = None  # the word under the mouse on the game
+    highlight: tuple[int, int] | None = None  # what it became in the translation, [start, end)
 
 
 class GameCardView(QFrame):
@@ -57,7 +60,8 @@ class GameCardView(QFrame):
         self.ruby.wordActivated.connect(self._on_word)
         self.ruby.wordContextRequested.connect(lambda index, pos: self.wordMenuRequested.emit(self.card_id, index, pos))
         self.ruby.studyRequested.connect(lambda index: self.studyRequested.emit(self.card_id, index))
-        self.translation = QLabel(wordWrap=True, textInteractionFlags=Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.translation = QLabel(wordWrap=True, textFormat=Qt.TextFormat.RichText,
+                                  textInteractionFlags=Qt.TextInteractionFlag.TextSelectableByMouse)
         self.translation.setObjectName("cardTranslation")
         self.translate_link = QPushButton("Translate", flat=True, clicked=lambda: self.translateRequested.emit(self.card_id))
         self.notes = QLabel(wordWrap=True, textFormat=Qt.TextFormat.RichText)
@@ -99,11 +103,14 @@ class GameCardView(QFrame):
         self.ruby.set_show_jlpt(enabled)
 
     def show_content(self, content: CardContent) -> None:
-        if content.words != (self.content.words if self.content else None):
+        before = self.content
+        if before is None or content.words != before.words:
             self.ruby.set_words(list(content.words))
-            self.ruby.select(None)  # nothing is chosen in a card until it is clicked
+            self.ruby.select(content.focus)  # nothing is chosen until it is clicked or hovered on the game
+        elif content.focus != before.focus:
+            self.ruby.select(content.focus)
         self.content = content
-        self.translation.setText(content.translation)
+        self.translation.setText(highlighted_html(content.translation, content.highlight, theme.SEAL))
         self.translation.setProperty("pending", not content.translated)
         self.translation.style().polish(self.translation)
         self.translate_link.setVisible(not content.translated and not content.translation)

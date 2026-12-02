@@ -5,17 +5,19 @@ from __future__ import annotations
 import logging
 import sys
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from .. import config, ipc, ocr, paths, translate
 from ..dictionary.lookup import Dictionary, DictionaryUnavailable
-from ..hotkey import GlobalHotkeys
+from ..hotkey import GlobalHotkeys, join_combo, split_combo
 from ..known import KnownStore
 from ..names import NameStore
 from ..reader import Reader
 from ..study import StudyStore
 from ..text.tokenizer import default_tokenizer
 from . import first_run, theme
+from .game_panel import hotkey_text
 from .main_window import AppContext, MainWindow
 
 log = logging.getLogger(__name__)
@@ -99,18 +101,10 @@ def run(initial_command: str | None = None) -> int:
     if not server.listen():
         log.warning("IPC server unavailable; `kanjilens capture` won't reach this window")
 
-    settings = window.ctx.settings
-    hotkeys = GlobalHotkeys({
-        settings.hotkey: window.hotkeyPressed.emit,
-        settings.live_hotkey: window.liveHotkeyPressed.emit,
-        settings.hover_hotkey: window.hoverHotkeyPressed.emit,
-        settings.known_hotkey: window.knownHotkeyPressed.emit,
-        settings.unknown_hotkey: window.unknownHotkeyPressed.emit,
-        settings.study_hotkey: window.studyHotkeyPressed.emit,
-        settings.translate_hotkey: window.translateHotkeyPressed.emit,
-    })
-    if hotkeys.start():
-        window.status(f"Hotkeys: hover {settings.hover_hotkey} · capture {settings.hotkey} · live panel {settings.live_hotkey}", 6000)
+    hotkeys = _HotkeyBinding(window)
+    if hotkeys.bind():
+        window.status(f"Hover from anywhere: {hotkey_text(window.ctx.settings.hover_hotkey)}", 6000)
+    window.hotkeysChanged.connect(lambda: hotkeys.bind() or window.status("No hotkey is on", 6000))
     app.aboutToQuit.connect(hotkeys.stop)
     app.aboutToQuit.connect(lambda: _shutdown(window))
 
@@ -118,12 +112,48 @@ def run(initial_command: str | None = None) -> int:
     window.show()
     _restore_arranged_game()
     window.hover.preload()
+    window.check_for_updates()
+    if not initial_command:
+        QTimer.singleShot(0, window.welcome_if_new)  # once the window is drawn
     if initial_command:
         _dispatch(window, initial_command)
     return app.exec()
 
 
 SHUTDOWN_WAIT_MS = 5000
+
+
+def _same_spelling(combo: str) -> str:
+    """<Alt>+<Ctrl>+H and <ctrl>+<alt>+h are one hotkey, not two that fire together."""
+    modifiers, key = split_combo(combo)
+    return join_combo(modifiers, key) if key else combo
+
+
+class _HotkeyBinding:
+    """The global hotkeys of the settings; bound again when they change."""
+
+    def __init__(self, window: MainWindow) -> None:
+        self._window = window
+        self._hotkeys: GlobalHotkeys | None = None
+
+    def bind(self) -> bool:
+        self.stop()
+        s, w = self._window.ctx.settings, self._window
+        self._hotkeys = GlobalHotkeys({_same_spelling(combo): emit for combo, emit in (
+            (s.hotkey, w.hotkeyPressed.emit),
+            (s.live_hotkey, w.liveHotkeyPressed.emit),
+            (s.hover_hotkey, w.hoverHotkeyPressed.emit),
+            (s.known_hotkey, w.knownHotkeyPressed.emit),
+            (s.unknown_hotkey, w.unknownHotkeyPressed.emit),
+            (s.study_hotkey, w.studyHotkeyPressed.emit),
+            (s.translate_hotkey, w.translateHotkeyPressed.emit),
+        )})
+        return self._hotkeys.start()
+
+    def stop(self) -> None:
+        if self._hotkeys is not None:
+            self._hotkeys.stop()
+            self._hotkeys = None
 
 
 def _restore_arranged_game() -> None:

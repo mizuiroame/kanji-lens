@@ -78,6 +78,8 @@ class GamePanel(QWidget):
         self.scroll.setWidget(self.cards)
         self.scroll.verticalScrollBar().rangeChanged.connect(self._follow_bottom)
         self._stick_to_bottom = True
+        self._scrolling = False  # moved by KanjiLens, not by the user
+        self._left_for_hover = False  # away from the newest card only to show the hovered one
         self.scroll.verticalScrollBar().valueChanged.connect(self._on_scrolled)
         self.study = study
         self.tabs = QTabWidget()
@@ -93,7 +95,8 @@ class GamePanel(QWidget):
         top.addStretch(1)
         top.addWidget(self.layout_button)
         top.addWidget(self.open_main)
-        self.translate = QPushButton(f"Translate   {hotkey_text(hotkey)}", clicked=self.translateRequested)
+        self.translate = QPushButton(clicked=self.translateRequested)
+        self.set_hotkey(hotkey)
         self.translate.setObjectName("translate")
         self.translate.setCursor(Qt.CursorShape.PointingHandCursor)
         self.status = QLabel("Ready")
@@ -106,6 +109,23 @@ class GamePanel(QWidget):
         layout.addWidget(self.status)
         self._clear_status = QTimer(self, singleShot=True, timeout=lambda: self.status.setText("Ready"))
         self.tabs.currentChanged.connect(lambda _: self._update_activation())
+
+    def layout_choice(self) -> tuple[str, str]:
+        return self._layouts.checkedAction().data(), self._sides.checkedAction().data()
+
+    def set_layout_choice(self, layout: str, side: str) -> None:
+        """Shown as chosen, without asking to move anything (the caller does)."""
+        for group, value in ((self._layouts, layout), (self._sides, side)):
+            for action in group.actions():
+                action.setChecked(action.data() == value)
+
+    def set_follow(self, follow: bool) -> None:
+        self.follow.blockSignals(True)
+        self.follow.setChecked(follow)
+        self.follow.blockSignals(False)
+
+    def set_hotkey(self, hotkey: str) -> None:
+        self.translate.setText(f"Translate   {hotkey_text(hotkey)}" if hotkey else "Translate")
 
     def _layout_menu(self, layout: str, side: str) -> QToolButton:
         button = QToolButton(text="Layout", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup,
@@ -142,6 +162,8 @@ class GamePanel(QWidget):
 
     # --- cards ---------------------------------------------------------------------
     def add_card(self, view: GameCardView) -> None:
+        if self._left_for_hover:  # a new line: back to it
+            self._stick_to_bottom, self._left_for_hover = True, False
         self.empty.hide()
         self.cards_layout.addWidget(view)
 
@@ -154,7 +176,23 @@ class GamePanel(QWidget):
         self.tabs.setCurrentWidget(self.scroll)
         QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(view))
 
+    def show_hovered(self, view: GameCardView) -> None:
+        """The card of the line under the mouse on the game, unless Study is open."""
+        if self.tabs.currentWidget() is not self.scroll:
+            return
+        self._scrolling = True
+        try:
+            self.scroll.ensureWidgetVisible(view, 0, 8)
+        finally:
+            self._scrolling = False
+        bar = self.scroll.verticalScrollBar()
+        at_bottom = bar.value() >= bar.maximum() - 4
+        self._stick_to_bottom, self._left_for_hover = at_bottom, not at_bottom
+
     def _on_scrolled(self, value: int) -> None:
+        if self._scrolling:
+            return
+        self._left_for_hover = False
         bar = self.scroll.verticalScrollBar()
         self._stick_to_bottom = value >= bar.maximum() - 4  # the user scrolled back: leave them there
 

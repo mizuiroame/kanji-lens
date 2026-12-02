@@ -169,7 +169,7 @@ class CaptureFlow(QObject):
         if enabled:
             folders = [Path(d) for d in settings.screenshot_dirs] or screenshot_dirs()
             if not folders:
-                self.window.status("No Steam screenshot folder found — set one in settings.json (screenshot_dirs)")
+                self.window.status("No Steam screenshot folder found — add one in Settings")
             self._watcher = ScreenshotWatcher(folders)
             self._watch_timer.start()
         else:

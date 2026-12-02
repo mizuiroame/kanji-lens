@@ -149,6 +149,16 @@ class StudyPanel(QWidget):
         self._timer.start()
         self.refresh()
 
+    def set_options(self, include_known: bool, new_per_day: int) -> None:
+        """Changed in the settings window: shown here without being saved again."""
+        for widget in (self.include_known, self.new_per_day):
+            widget.blockSignals(True)
+        self.include_known.setChecked(include_known)
+        self.new_per_day.setValue(new_per_day)
+        for widget in (self.include_known, self.new_per_day):
+            widget.blockSignals(False)
+        self._requeue()
+
     # --- construction ------------------------------------------------------
     def _build(self, include_known: bool, new_per_day: int) -> None:
         self.include_known = QCheckBox("Include known words", checked=include_known)
@@ -435,6 +445,9 @@ class StudyPanel(QWidget):
     # --- options and looks -------------------------------------------------------
     def _options_changed(self) -> None:
         self.optionsChanged.emit(self.include_known.isChecked(), self.new_per_day.value())
+        self._requeue()
+
+    def _requeue(self) -> None:
         if self._revealed and self._card is not None and self._still_there(self._card.lemma):
             self._update_counts()  # being answered
         else:

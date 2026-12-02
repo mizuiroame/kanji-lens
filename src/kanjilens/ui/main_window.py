@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QTabWidget,
@@ -45,6 +46,7 @@ from .known_panel import KnownPanel
 from .learning import LearningActions
 from .live_session import LiveSession
 from .panel_session import PanelSession
+from .preferences import Preferences
 from .ruby_view import RubyView
 from .study_panel import StudyPanel
 from .targets import RegionTarget, Target, WindowTarget
@@ -88,6 +90,7 @@ class MainWindow(QMainWindow):
     studyHotkeyPressed = Signal()
     translateHotkeyPressed = Signal()
     analysisChanged = Signal()
+    hotkeysChanged = Signal()  # in the settings window; the app binds them again
 
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
@@ -111,6 +114,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._apply_settings()
         self.hotkeyPressed.connect(self.start_capture, Qt.ConnectionType.QueuedConnection)
+        self.hotkeysChanged.connect(self._update_hotkey_tips)
         self.live = LiveSession(self)
         self.liveHotkeyPressed.connect(self.live.toggle, Qt.ConnectionType.QueuedConnection)
         self.hover = HoverSession(self)
@@ -152,14 +156,11 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         bar = QToolBar("Main", movable=False)
         self.addToolBar(bar)
-        self.hover_action = self._action(bar, "Hover", self.toggle_hover, "Ctrl+H",
-                                         "Pick the game window, then point at Japanese text for readings, meanings and translation (Ctrl+Alt+H anywhere)")
+        self.hover_action = self._action(bar, "Hover", self.toggle_hover, "Ctrl+H")
         bar.widgetForAction(self.hover_action).setObjectName("primary")
-        self._action(bar, "Game panel", lambda: self.panel.open(), "Ctrl+G",
-                     "Cards of the game's lines: furigana, translation, grammar and words to study "
-                     f"({hotkey_text(self.ctx.settings.translate_hotkey)} translates the screen)")
-        self._action(bar, "Live panel", lambda: self.live.toggle(), "Ctrl+L",
-                     "Watch a text box continuously and show it with furigana in a floating panel (Ctrl+Alt+L anywhere)")
+        self.panel_action = self._action(bar, "Game panel", lambda: self.panel.open(), "Ctrl+G")
+        self.live_action = self._action(bar, "Live panel", lambda: self.live.toggle(), "Ctrl+L")
+        self._update_hotkey_tips()
         self._action(bar, "Capture", self.start_capture, "Ctrl+Shift+C", "Grab the screen once and select text (hides this window first)")
         self._action(bar, "Open image", self.open_image, "Ctrl+O")
         self._action(bar, "Paste", self.paste, "Ctrl+V", "Paste an image or Japanese text")
@@ -171,6 +172,15 @@ class MainWindow(QMainWindow):
         self.jlpt_action = self._action(bar, "JLPT colors", self._toggle_jlpt, "J", checkable=True)
         bar.addSeparator()
         self.top_action = self._action(bar, "Pin on top", self._set_on_top, checkable=True)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        bar.addWidget(spacer)
+        self.update_action = self._action(bar, "New", lambda: None)
+        bar.widgetForAction(self.update_action).setObjectName("primary")
+        self._action(bar, "Settings", lambda: self.preferences.open_settings(), "Ctrl+,",
+                     "Hotkeys, the game panel, Study, the graphics card and screenshot folders")
+        self._action(bar, "Help", lambda: self.preferences.show_welcome(), "F1", "The tour of KanjiLens")
+        self.preferences = Preferences(self, self.update_action)
 
         self.canvas = ImageCanvas()
         self.canvas.regionSelected.connect(self._on_canvas_region)
@@ -254,6 +264,23 @@ class MainWindow(QMainWindow):
         main.setSizes([760, 420])
         self.setCentralWidget(main)
 
+    def _update_hotkey_tips(self) -> None:
+        """The global hotkeys can change in the settings window."""
+        s = self.ctx.settings
+
+        def anywhere(combo: str) -> str:
+            return f" ({hotkey_text(combo)} anywhere)" if combo else ""
+
+        for action, tip in (
+            (self.hover_action, "Pick the game window, then point at Japanese text for readings, meanings and "
+                                f"translation{anywhere(s.hover_hotkey)}"),
+            (self.panel_action, "Cards of the game's lines: furigana, translation, grammar and words to study"
+                                + (f" ({hotkey_text(s.translate_hotkey)} translates the screen)" if s.translate_hotkey else "")),
+            (self.live_action, "Watch a text box continuously and show it with furigana in a floating panel"
+                               f"{anywhere(s.live_hotkey)}"),
+        ):
+            action.setToolTip(f"{tip}  ({action.shortcut().toString()})")
+
     def _action(self, bar: QToolBar, text: str, slot, shortcut: str | None = None, tip: str | None = None, checkable: bool = False) -> QAction:
         action = QAction(text, self, checkable=checkable)
         if shortcut:
@@ -289,6 +316,21 @@ class MainWindow(QMainWindow):
             config.save(self.ctx.settings)
         except OSError as exc:
             self.status(f"Could not save settings: {exc}")
+
+    def apply_settings(self, new: Settings) -> None:
+        self.preferences.apply(new)
+
+    def welcome_if_new(self) -> None:
+        self.preferences.welcome_if_new()
+
+    def show_welcome(self) -> None:
+        self.preferences.show_welcome()
+
+    def check_for_updates(self) -> None:
+        self.preferences.check()
+
+    def on_update_checked(self, release) -> None:
+        self.preferences.on_checked(release)
 
     def status(self, message: str, timeout_ms: int = 0) -> None:
         self.statusBar().showMessage(message, timeout_ms)
@@ -340,7 +382,7 @@ class MainWindow(QMainWindow):
         if not self.live.active and not self.source.hasFocus():  # the live panel shows its own; don't undo an edit
             self.show_text(text)
 
-    def _on_game_word(self, text: str, index: int) -> None:
+    def _on_game_word(self, text: str, index: int, _start: int = 0) -> None:
         """The reader and the Word tab follow the mouse over the game."""
         if self._analysis is None or self._analysis.text != text:
             self._show_game_text(text)

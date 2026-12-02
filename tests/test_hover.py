@@ -100,7 +100,7 @@ def test_hovering_a_word_shows_card_with_reading_meaning_sentence_translation(wi
     assert "行く" in header and "いく" in header and "to go" in header and "JLPT N5" in header
     assert "".join(aw.word.surface for aw in card.sentence.words()) == TEXT
     assert card.sentence.words()[card.sentence.selected_index()].word.lemma == "行く"
-    assert card.translation.text() == "I want to go to Japan."
+    assert card.translation.text().startswith("I want to ") and "go</span> to Japan." in card.translation.text()
 
 
 def test_particles_and_empty_space_hide_the_card(window, monkeypatch):

@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import sys
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Iterable
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +47,58 @@ def parse_combo(combo: str) -> Chord:
     if key is None:
         raise ValueError(f"no main key in {combo!r}")
     return Chord(tuple(modifiers), key)
+
+
+MODIFIER_ORDER = ("ctrl", "alt", "shift", "cmd")
+KEY_CHOICES = tuple("abcdefghijklmnopqrstuvwxyz0123456789") + tuple(f"f{i}" for i in range(1, 13))
+
+
+def split_combo(combo: str) -> tuple[frozenset[str], str]:
+    """'<ctrl>+<alt>+h' -> ({'ctrl', 'alt'}, 'h'); '' -> (set(), '')."""
+    parts = [p.strip().strip("<>").lower() for p in combo.split("+") if p.strip()]
+    keys = [p for p in parts if p not in _VK_MODIFIERS]
+    return frozenset(p for p in parts if p in _VK_MODIFIERS), keys[-1] if keys else ""
+
+
+def join_combo(modifiers: Iterable[str], key: str) -> str:
+    """The settings' format: modifiers in a fixed order, then the key; named keys in <>."""
+    chosen = set(modifiers)
+    names = [f"<{m}>" for m in MODIFIER_ORDER if m in chosen] + [key if len(key) == 1 else f"<{key}>"]
+    return "+".join(names)
+
+
+def combo_problem(combo: str) -> str | None:
+    """Why this combo can't be a global hotkey; None if it can ('' = off)."""
+    if not combo:
+        return None
+    try:
+        parse_combo(combo)
+    except ValueError as exc:
+        return str(exc)
+    modifiers, key = split_combo(combo)
+    if key not in _VK_NAMED and not modifiers & {"ctrl", "alt"}:
+        return f"{combo}: a letter or a number needs Ctrl or Alt, or it fires while typing"
+    return None
+
+
+def hotkey_problems(combos: dict[str, str], changed: Iterable[str] | None = None) -> list[str]:
+    """Every combo that can't be used, and every pair that would fire together.
+
+    With ``changed``, only the problems that involve those names: one written by hand
+    long ago must not stop the user from saving something else.
+    """
+    changed = set(combos if changed is None else changed)
+    problems = [p for name in combos if name in changed for p in [combo_problem(combos[name])] if p]
+    usable = [(name, combo, *split_combo(combo)) for name, combo in combos.items() if combo and not combo_problem(combo)]
+    for i, (name, combo, mods, key) in enumerate(usable):
+        for other, other_combo, other_mods, other_key in usable[i + 1:]:
+            if key != other_key or not {name, other} & changed:
+                continue
+            if mods == other_mods:
+                problems.append(f"{combo} is used twice ({name} and {other})")
+            elif mods <= other_mods or other_mods <= mods:  # polling doesn't ask for the other modifiers to be up
+                problems.append(f"{combo} and {other_combo} would fire together")
+    return problems
 
 
 class ChordState:

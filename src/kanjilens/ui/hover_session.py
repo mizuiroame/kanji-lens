@@ -26,10 +26,17 @@ from ..scene.detect import TextDetector
 from ..scene.layout import Paragraph, Scene, sentence_span
 from ..scene.tracker import SceneTracker
 from ..study import Context
+from ..text.align import find_meaning, glosses_of, highlighted_html
 from . import detail_html, theme
 from .hover_popup import HoverCard, WordHighlight
 from .loading_overlay import LoadingOverlay
 from .targets import Target
+from .translations import (
+    NO_TRANSLATION,
+    TRANSLATING,
+    TRANSLATION_FAILED,
+    TRANSLATION_NOT_INSTALLED,
+)
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -38,7 +45,7 @@ log = logging.getLogger(__name__)
 
 CAPTURE_EXCLUSION = sys.platform == "win32"
 SCAN_INTERVAL_MS = 500
-CURSOR_INTERVAL_MS = 50
+CURSOR_INTERVAL_MS = 30
 HIDE_GRACE_MS = 350
 FLASH_SECONDS = 1.8
 RECENT_HOVER_SECONDS = 3.0
@@ -51,6 +58,7 @@ NO_TEXT_YET = "No Japanese text found yet — it will be read when it appears"
 SCANS_WITHOUT_TEXT = 8  # after this many finished scans (~4 s), stop saying "reading"
 LOADING_NOTICE_MS = 3500  # how long the last message stays
 MAX_NOTICE_CHARS = 90
+NOTES = frozenset({NO_TRANSLATION, TRANSLATING, TRANSLATION_FAILED, TRANSLATION_NOT_INSTALLED})
 
 
 SNAPSHOT_PX = 1280  # long side of the picture kept with a word to study
@@ -83,7 +91,7 @@ class _Hovered:
 class HoverSession(QObject):
     stateChanged = Signal(bool)
     textRead = Signal(tuple)  # every paragraph on screen, when the text changes
-    wordShown = Signal(str, int)  # paragraph text, index of the word under the mouse
+    wordShown = Signal(str, int, int)  # paragraph text, index of the word under the mouse, where it starts
     scanned = Signal(tuple)  # after every finished scan: the paragraphs on screen, changed or not
 
     def __init__(self, window: "MainWindow", detector: TextDetector | None = None) -> None:
@@ -109,6 +117,8 @@ class HoverSession(QObject):
         self._busy = False
         self._again = False  # read_now() during a scan: one more right after it
         self._hovered: _Hovered | None = None
+        self._placed_on: _Frame | None = None  # the frame the card and underline were placed from
+        self._glosses: tuple[str, ...] = ()  # the meanings of the word on the card, to mark in the translation
         self._failed: _Hovered | None = None  # word whose card couldn't be drawn: don't retry every tick
         self._hovered_lemma: str | None = None
         self._annotated: dict[str, list[AnnotatedWord]] = {}
@@ -318,8 +328,7 @@ class HoverSession(QObject):
             self._end_loading()
         else:
             self._count_empty_scan()
-        self._hovered = None  # positions changed: re-resolve the word under the mouse
-        self._failed = None
+        self._failed = None  # the word under the mouse is found again; the card is drawn again only for another
         if same_text:
             return  # only moved: keep annotations, don't announce
         self._annotated.clear()
@@ -376,9 +385,9 @@ class HoverSession(QObject):
                 return
             self._hovered = hovered
             self._failed = None
-            self.wordShown.emit(hit.paragraph.text, index)
-        else:
-            self.card.show_near(pos)
+            self.wordShown.emit(hit.paragraph.text, index, start)
+        elif frame is not self._placed_on:  # the same word, read again or moved with the window
+            self._place(frame, hit.paragraph, spans[index])
 
     def _show(self, frame: _Frame, paragraph: Paragraph, words, spans, index: int, pos: QPoint) -> None:
         word = words[index].word
@@ -392,22 +401,33 @@ class HoverSession(QObject):
         sentence_words = [words[i] for i in sentence_idx]
         highlight = sentence_idx.index(index) if index in sentence_idx else None
         sentence = paragraph.text[s0:s1]
+        self._glosses = glosses_of(detail.entries)
         self.card.show_word(
             self._banner(word.lemma) + detail_html.hover_html(detail, known),
             sentence_words,
             highlight,
-            self._translation_text(sentence),
+            self._translation_html(self._translation_text(sentence)),
             FOOTER_HINT,
         )
-        self.card.show_near(pos)
-        boxes = paragraph.span_boxes(*spans[index])
+        boxes = self._place(frame, paragraph, spans[index])
         # With the user's report this tells a wrong lookup from a card that wasn't repainted.
         log.info(
             "hover show: lemma=%s known=%s span=%s cursor=%s window=%s scale=%.3f boxes=%s",
             word.lemma, known, spans[index], pos.toTuple(), frame.rect.getRect(), frame.scale,
             [(b.x0, b.y0, b.x1, b.y1) for b in boxes],
         )
-        self.highlight.show_rects([self._to_global(frame, b) for b in boxes])
+
+    def _place(self, frame: _Frame, paragraph: Paragraph, span: tuple[int, int]) -> list:
+        """Underline the word and put the card by it: it stays there while the mouse is on the word."""
+        boxes = paragraph.span_boxes(*span)
+        rects = [self._to_global(frame, b) for b in boxes]
+        self.highlight.show_rects(rects)
+        if rects:
+            self.card.show_by(rects)
+        else:
+            self.card.show_near(QCursor.pos())
+        self._placed_on = frame
+        return boxes
 
     @staticmethod
     def _to_global(frame: _Frame, box) -> QRect:
@@ -423,6 +443,7 @@ class HoverSession(QObject):
 
     def _hide_card(self) -> None:
         self._hovered = None
+        self._placed_on = None
         self.card.hide()
         self.highlight.hide()
 
@@ -438,7 +459,13 @@ class HoverSession(QObject):
     def _show_translation(self, sentence: str, text: str) -> None:
         # Only touch the card if it still shows this sentence (the mouse may have moved on).
         if self.translations.current == sentence and self.card.isVisible():
-            self.card.set_translation(text)
+            self.card.set_translation(self._translation_html(text))
+
+    def _translation_html(self, text: str) -> str:
+        """The English word the hovered word became, marked when it can be told."""
+        if text in NOTES:  # "translating…" is not the translation
+            return highlighted_html(text, None, theme.SEAL)
+        return highlighted_html(text, find_meaning(text, self._glosses), theme.SEAL)
 
     def _banner(self, lemma: str) -> str:
         """Big confirmation at the top of the card — only on the word it is about."""

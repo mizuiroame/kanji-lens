@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from PIL import Image
@@ -76,15 +76,16 @@ def logical_to_physical(rect: QRect) -> windows.Rect:
 class WindowTarget:
     handle: int
     label: str
+    _area: windows.Rect | None = field(default=None, repr=False, compare=False)  # from rect(), for grab()
 
     def rect(self) -> QRect | None:
-        physical = windows.window_rect(self.handle)
-        return physical_to_logical(physical) if physical else None
+        self._area = windows.game_rect(self.handle)  # an emulator's menus are not the game
+        return physical_to_logical(self._area) if self._area else None
 
     def grab(self, rect: QRect) -> Image.Image | None:
         # Window content even when covered (PrintWindow). Fallback: the screen,
         # but only while the game is really what's visible under the mouse.
-        content = windows.capture_window(self.handle)
+        content = windows.capture_game(self.handle, self._area)  # the same area rect() measured
         if content is not None:
             return content
         return grab_screen(rect) if self.under_cursor() else None

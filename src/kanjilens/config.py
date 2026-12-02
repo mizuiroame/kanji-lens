@@ -66,9 +66,18 @@ class Settings:
     translate_hotkey: str = "<ctrl>+<alt>+t"
     panel_layout: str = "beside"
     panel_side: str = "auto"
+    # Once a day, ask GitHub whether there is a newer version (nothing is sent but the request itself).
+    check_updates: bool = True
+    last_update_check: str = ""  # ISO date of the last check that got an answer
+    welcome_shown: bool = False  # the first-start tour
 
     def with_changes(self, **changes) -> "Settings":
         return replace(self, **changes)
+
+
+def changed_fields(old: Settings, new: Settings) -> dict[str, object]:
+    """The fields whose value differs, with the new value."""
+    return {f.name: getattr(new, f.name) for f in fields(Settings) if getattr(old, f.name) != getattr(new, f.name)}
 
 
 def _settings_path() -> Path:
@@ -117,7 +126,10 @@ def load(path: Path | None = None) -> Settings:
     if not path.exists():
         return Settings()
     try:
-        return _from_dict(json.loads(path.read_text(encoding="utf-8")))
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            raw.setdefault("welcome_shown", True)  # from a version before the tour: they know their way
+        return _from_dict(raw)
     except (OSError, ValueError, TypeError) as exc:
         log.warning("ignoring unreadable settings file %s: %s", path, exc)
         return Settings()

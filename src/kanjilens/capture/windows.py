@@ -108,6 +108,57 @@ def _win_rect(handle: int) -> Rect | None:
     return Rect(origin.x, origin.y, client.right - client.left, client.bottom - client.top)
 
 
+GAME_AREA_SHARE = 0.5  # a child window this big is where the game is drawn (an emulator's)
+
+
+def game_area(client: Rect, children: list[Rect]) -> Rect:
+    """The part of the window the game is drawn in: without an emulator's menu and status bars."""
+    best, best_area = client, 0
+    for child in children:
+        x0, y0 = max(child.x, client.x), max(child.y, client.y)
+        x1 = min(child.x + child.width, client.x + client.width)
+        y1 = min(child.y + child.height, client.y + client.height)
+        area = max(0, x1 - x0) * max(0, y1 - y0)
+        if area > best_area and area >= GAME_AREA_SHARE * client.width * client.height:
+            best, best_area = Rect(x0, y0, x1 - x0, y1 - y0), area
+    return best
+
+
+def _win_children(handle: int) -> list[Rect]:
+    ctypes, wintypes, user32, _ = _win32()
+    found: list[Rect] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(child, _):
+        rect = wintypes.RECT()
+        if user32.IsWindowVisible(child) and user32.GetWindowRect(child, ctypes.byref(rect)):
+            found.append(Rect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
+        return True
+
+    user32.EnumChildWindows(handle, visit, 0)
+    return found
+
+
+def game_rect(handle: int) -> Rect | None:
+    """Where the game is drawn, in physical pixels; the whole client area but in an emulator."""
+    client = window_rect(handle)
+    if client is None or sys.platform != "win32":
+        return client
+    return game_area(client, _win_children(handle))
+
+
+def capture_game(handle: int, area: Rect | None = None):
+    """``capture_window`` cut to the game's area (see game_rect)."""
+    image = capture_window(handle)
+    client = window_rect(handle)
+    if image is None or client is None or area is None or area == client:
+        return image
+    left, top = area.x - client.x, area.y - client.y
+    if left < 0 or top < 0 or left + area.width > image.width or top + area.height > image.height:
+        return None  # it moved meanwhile: this scan is skipped, the next one has both again
+    return image.crop((left, top, left + area.width, top + area.height))
+
+
 # --- X11 -------------------------------------------------------------------------------
 def _xdotool(*args: str) -> str | None:
     try:

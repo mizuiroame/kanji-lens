@@ -152,7 +152,16 @@ class StudyStore:
         self._conn = sqlite3.connect(str(path))
         self._conn.executescript(_SCHEMA)
         self._clock = clock
-        self._scheduler = Scheduler(desired_retention=retention, maximum_interval=MAX_DAYS, enable_fuzzing=fuzz)
+        self._fuzz = fuzz
+        self.set_retention(retention)
+
+    @property
+    def retention(self) -> float:
+        return self._scheduler.desired_retention
+
+    def set_retention(self, retention: float) -> None:
+        """For the next answers; the cards keep the dates they already have."""
+        self._scheduler = Scheduler(desired_retention=retention, maximum_interval=MAX_DAYS, enable_fuzzing=self._fuzz)
         # Intervals shown on the buttons: without the random spread.
         self._plain = Scheduler(desired_retention=retention, maximum_interval=MAX_DAYS, enable_fuzzing=False)
 

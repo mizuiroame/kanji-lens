@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from PIL import Image
-from PySide6.QtCore import QObject, QPoint, QTimer
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QInputDialog
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer
+from PySide6.QtGui import QCursor, QGuiApplication
+from PySide6.QtWidgets import QApplication, QInputDialog
 
-from ..config import PANEL_WIDTH_RANGE
+from ..annotate import word_at, word_spans
+from ..config import PANEL_WIDTH_RANGE, Settings
 from ..game_cards import CardDeck, LineCard, key_words, word_context
 from ..reader import SentenceAnalysis
 from ..scene.feed import TextFeed
-from ..scene.layout import sentences
+from ..scene.layout import sentence_span, sentences
 from ..study import Context
+from ..text.align import glosses_of, meaning_span_in
 from ..text.chars import is_japanese
 from ..text.grammar_notes import GrammarNote
 from . import detail_html, word_menu
@@ -44,6 +47,20 @@ RETRANSLATE_NEWEST = 12  # after a name is marked; the older cards have their Tr
 REFRESH_BATCH = 20  # cards drawn again at a time, so a click on a word never freezes the panel
 FEED_MEMORY = 400
 DOCK_STATUS_MS = 8000
+WORD_CARD_CHECK_MS = 200  # how often a word card checks the mouse is still over the panel
+
+
+def _sentences_around(text: str, offset: int) -> tuple[list[str], int | None]:
+    """The sentences of a text, as ``sentences`` gives them, and which one ``offset`` is in."""
+    parts, which, start = [], None, 0
+    while start < len(text):
+        start, end = sentence_span(text, start)
+        if text[start:end].strip():
+            if start <= offset < end:
+                which = len(parts)
+            parts.append(text[start:end])
+        start = end
+    return parts, which
 
 
 class _CardHost:
@@ -99,6 +116,7 @@ class PanelSession(QObject):
         self._stopping = False
         self._picture: tuple[int, bytes] | None = None  # the JPEG of the last frame, made once for its lines
         self._points = s.font_size
+        self._focus: tuple[int, int] | None = None  # (card, where in its text) of the word hovered on the game
         self.study_panel = StudyPanel(ctx.study, ctx.known, ctx.reader, s.study_include_known, s.study_new_per_day)
         self.study_panel.stop()  # idle until the panel is open
         self.study_panel.knowRequested.connect(window.learning.know_word)
@@ -113,9 +131,11 @@ class PanelSession(QObject):
         self.panel.openMainRequested.connect(self._open_main)
         self.panel.closed.connect(self._on_closed)
         self.word_card = HoverCard()
-        self._hide_word = QTimer(self, singleShot=True, interval=WORD_CARD_MS, timeout=self.word_card.hide)
+        self._hide_word = QTimer(self, singleShot=True, interval=WORD_CARD_MS, timeout=self._hide_word_card)
+        self._watch_word = QTimer(self, interval=WORD_CARD_CHECK_MS, timeout=self._check_word_card)
         self._stable = QTimer(self, singleShot=True, interval=STABLE_MS, timeout=self._translate_waiting)
         self._refresh_timer = QTimer(self, singleShot=True, interval=0, timeout=self._refresh_some)
+        window.hover.card.set_keep_clear(self._panel_area)  # the hover card doesn't cover the cards
         self._connect(window)
         self._update_study_count()
 
@@ -124,6 +144,7 @@ class PanelSession(QObject):
         hover.textRead.connect(self._on_text_read)
         hover.scanned.connect(self._on_scanned)
         hover.stateChanged.connect(self._on_hover_state)
+        hover.wordShown.connect(self._follow_hover)
         window.translations.translated.connect(self._on_translation)
         window.translations.failed.connect(lambda sentence, _: self._on_translation(sentence))
         window.learning.knownChanged.connect(self.refresh)
@@ -156,6 +177,25 @@ class PanelSession(QObject):
         else:
             self.dock.detach()
 
+    def apply_settings(self, s: Settings, changed: Collection[str]) -> None:
+        """Changed in the settings window."""
+        self.panel.set_follow(s.panel_follow)
+        self.panel.set_hotkey(s.translate_hotkey)
+        if {"study_include_known", "study_new_per_day"} & set(changed):
+            self.study_panel.set_options(s.study_include_known, s.study_new_per_day)
+        if "panel_width" in changed and self.visible:
+            if self.dock.active:
+                self.dock.set_width(s.panel_width)
+            else:
+                border = self.panel.frameGeometry().width() - self.panel.width()  # closing keeps the frame's
+                self.panel.resize(s.panel_width - border, self.panel.height())
+        if self.panel.layout_choice() != (s.panel_layout, s.panel_side):
+            self.panel.set_layout_choice(s.panel_layout, s.panel_side)
+            self.dock.set_layout(s.panel_layout, s.panel_side)
+
+    def _panel_area(self) -> QRect | None:
+        return self.panel.frameGeometry() if self.visible and not self.panel.isMinimized() else None
+
     def _set_layout(self, layout: str, side: str) -> None:
         self.window.update_settings(panel_layout=layout, panel_side=side)
         self.dock.set_layout(layout, side)
@@ -176,7 +216,7 @@ class PanelSession(QObject):
                                width, screen.height() - 2 * SCREEN_MARGIN)
 
     def _on_closed(self) -> None:
-        self.word_card.hide()
+        self._hide_word_card()
         self.study_panel.stop()
         self._want_screen = False
         if self._stopping:
@@ -201,7 +241,7 @@ class PanelSession(QObject):
         self._stopping = True
         self.dock.detach()
         self.panel.close()
-        self.word_card.hide()
+        self._hide_word_card()
         self.study_panel.stop()
 
     def _on_hover_state(self, active: bool) -> None:
@@ -311,6 +351,8 @@ class PanelSession(QObject):
         self._analyses.pop(card_id, None)
         self._studying.pop(card_id, None)
         self._waiting.discard(card_id)
+        if self._focus is not None and self._focus[0] == card_id:
+            self._focus = None
 
     # --- translation ---------------------------------------------------------------------------
     def _translate_waiting(self) -> None:
@@ -357,6 +399,7 @@ class PanelSession(QObject):
         translation, note = text_translation(self.window.translations, analysis.text)
         studying = self._studying.get(card_id, frozenset())
         study = key_words(analysis, ctx.known.is_word_known, lambda lemma: lemma not in studying and ctx.study.is_marked(lemma))
+        focus, highlight = self._focus_in(card_id, analysis)
         view.show_content(CardContent(
             text=analysis.text,
             words=analysis.words,
@@ -365,7 +408,57 @@ class PanelSession(QObject):
             notes=notes,
             study=tuple((i, analysis.words[i].word.lemma) for i in study),
             studying=studying,
+            focus=focus,
+            highlight=highlight if translation is not None else None,
         ))
+
+    # --- the word hovered on the game ----------------------------------------------------------
+    def _follow_hover(self, text: str, _index: int, start: int) -> None:
+        """Show the card of the line under the mouse, with the word and what it became in English."""
+        self._hide_word_card()
+        if not self.visible:
+            return
+        found = self._card_with(text)
+        if found is None:
+            return
+        card_id, offset = found
+        focus, before = (card_id, offset + start), self._focus
+        if focus != before:
+            self._focus = focus
+            if before is not None and before[0] != card_id:
+                self._render(before[0])
+            self._render(card_id)
+        QTimer.singleShot(0, self, lambda: self._scroll_to(card_id))  # once the card has its new height
+
+    def _scroll_to(self, card_id: int) -> None:
+        view = self.views.get(card_id)
+        if view is not None and self.visible:
+            self.panel.show_hovered(view)
+
+    def _card_with(self, text: str) -> tuple[int, int] | None:
+        """The newest card of this line of the game, and where the line starts in it."""
+        cards = [card for card in reversed(self.deck.cards) if card.id in self.views]
+        exact = next((card for card in cards if card.text == text), None)
+        if exact is not None:
+            return exact.id, 0
+        for card in cards:  # typed further, or corrected: the line as it is now is at the end
+            if (offset := card.text.rfind(text)) >= 0:
+                return card.id, offset
+        return None
+
+    def _focus_in(self, card_id: int, analysis: SentenceAnalysis) -> tuple[int | None, tuple[int, int] | None]:
+        """The hovered word of this card, and where its meaning is in the card's translation."""
+        if self._focus is None or self._focus[0] != card_id:
+            return None, None
+        index = word_at(word_spans(analysis.text, list(analysis.words)), self._focus[1])
+        if index is None or not analysis.words[index].word.is_content:
+            return None, None
+        parts, which = _sentences_around(analysis.text, self._focus[1])
+        if which is None:
+            return index, None
+        translated = [self.window.translations.state(part)[0] or "" for part in parts]  # as text_translation joins
+        glosses = glosses_of(self.window.ctx.reader.detail(analysis.words[index].word).entries)
+        return index, meaning_span_in(translated, which, glosses)
 
     def refresh(self) -> None:
         """Known words changed: read every card again, the newest first, a few at a time."""
@@ -439,9 +532,29 @@ class PanelSession(QObject):
                                  list(analysis.words), index, translation, "")
         self.word_card.show_near(point)
         self._hide_word.start()
+        self._watch_word.start()
+        QApplication.instance().installEventFilter(self)  # a click anywhere else closes it
+
+    def _hide_word_card(self) -> None:
+        self.word_card.hide()
+        self._hide_word.stop()
+        self._watch_word.stop()
+        app = QApplication.instance()
+        if app is not None:  # not from inside eventFilter: once it is done
+            QTimer.singleShot(0, self, lambda: None if self.word_card.isVisible() else app.removeEventFilter(self))
+
+    def _check_word_card(self) -> None:
+        """The mouse went back to the game, whose clicks KanjiLens never sees: the card goes."""
+        if not self.panel.frameGeometry().contains(QCursor.pos()):
+            self._hide_word_card()
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.MouseButtonPress and self.word_card.isVisible():
+            self._hide_word_card()  # a click on a word shows it again right after
+        return False
 
     def _word_menu(self, card_id: int, index: int, point: QPoint) -> None:
-        self.word_card.hide()
+        self._hide_word_card()
         menu = word_menu.build(_CardHost(self, card_id), index, self.panel)
         if menu is not None:
             menu.exec(point)

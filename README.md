@@ -50,7 +50,9 @@ On Linux, `scripts/install-linux.sh` does the same into `~/.local`. Window track
    - the word with its **reading**, **JLPT level** and short **meanings**,
    - the **grammar** of the inflected form,
    - the **whole sentence with furigana**, even across line breaks, with the word highlighted,
-   - a machine **translation** of the sentence.
+   - a machine **translation** of the sentence, with the English word the hovered word became underlined when it can be told (名前 → *name*).
+
+   The card stays put beside the word while the mouse is on it, and keeps clear of the game panel.
 4. **Ctrl+Alt+K** marks the word under the mouse as known, so its furigana disappears; press it again to unmark it. **Ctrl+Alt+U** always brings the furigana back. The card confirms each one, and the **Known words** tab of the main window lists them.
 
 **Ctrl+Alt+S** adds the word under the mouse to **Study**, with its sentence, translation and a picture of the game (in the reader: right-click, or S). The Study tab asks for each word just before you would forget it, scheduled with [FSRS](https://github.com/open-spaced-repetition/py-fsrs): Japanese first, then the reading and the meaning; click the picture to enlarge it. It can include the words you already know.
@@ -65,7 +67,7 @@ How it copes with real games:
 - **A lone character wrapped onto its own line**, like the last う of 〜とい／う, is recovered so sentences stay whole.
 - **No random resets.** Lines are cached by position and content, so background animation doesn't trigger new reads.
 - **Covered windows.** The window's own content is captured, so it works even with other windows on top. Cards only appear when the mouse is really over the game.
-- Menus and Latin-only text, such as emulator menu bars, are ignored.
+- **Emulators.** Only the part of the window the game is drawn in is read (in Eden, yuzu and the like, not the menu bar or the status bar with the game's title). Menus and Latin-only text are ignored.
 
 ## Game panel
 
@@ -75,11 +77,18 @@ Press **Game panel** (**Ctrl+G**) and pick the game's window. A column of cards 
 
 - **A card for each line** the game shows: the Japanese with furigana and JLPT colours, its translation, up to three grammar notes, and **+ word** buttons for its hardest words you don't know yet (they go to Study with the sentence and a picture of the game). Text typed letter by letter stays one card.
 - **Translate** (**Ctrl+Alt+T** from anywhere, even with the game in front) makes cards for everything on screen now, also lines that have been there a while. Untick **Follow the game** to get cards only this way.
-- Click a word for its meaning, right-click it for its menu. **Edit** corrects a misread line, **Reader** opens it in the main window, **✕** removes it.
+- **It follows the mouse.** Point at a word in the game and the panel shows the card of that line, with the word and its English meaning marked.
+- Click a word for its meaning (a click elsewhere closes it), right-click it for its menu. **Edit** corrects a misread line, **Reader** opens it in the main window, **✕** removes it.
 - **Layout**: *Beside the game* (on the next screen when there is no room, over the game's edge when it fills your only screen), or *Arrange the screen*: the game as big as it fits, keeping its shape, with the panel at its side; the game goes back where it was when the panel closes. A game in exclusive fullscreen can't have anything over it: set it to borderless or windowed.
 - Clicking the cards leaves the keyboard to the game. The panel has its own **Study** tab.
 
 <br clear="right">
+
+## Settings and first start
+
+**Settings** (**Ctrl+,**) changes the hotkeys (they work at once, no restart), the graphics card, preloading the text reader, the screenshot folders, how the game panel sits beside the game, and Study (new words a day, known words, retention). The first start shows a short tour of Hover, the panel and the hotkeys; it is always under **Help** (**F1**).
+
+Once a day KanjiLens asks GitHub whether there is a new version and shows a **New** button if so; nothing else is sent, and it can be turned off in Settings.
 
 ## Other ways to read
 
@@ -117,13 +126,13 @@ Your data lives in `%APPDATA%\kanjilens`, or `~/.local/share/kanjilens` on Linux
 - `settings.json`
 - `kanjilens.log`
 
-The text reader is [manga-ocr](https://github.com/kha-white/manga-ocr) on ONNX Runtime, without PyTorch, and gives the same text: its image encoder runs on any graphics card through DirectML, its small text decoder on the CPU. On 105 real game lines it took 3.7 s with an RTX 4070 and 8 s on the CPU alone (PyTorch: 10 s on the CPU). If the graphics card fails, KanjiLens continues on the CPU. Set `use_gpu` to `false` in `settings.json` to always use the CPU. `scripts/export_reader.py` makes the decoder files from the original model. Versions before 0.5 kept manga-ocr in `%USERPROFILE%\.cache\huggingface\hub\models--kha-white--manga-ocr-base` (about 450 MB): it isn't used any more and can be deleted.
+The text reader is [manga-ocr](https://github.com/kha-white/manga-ocr) on ONNX Runtime, without PyTorch, and gives the same text: its image encoder runs on any graphics card through DirectML, its small text decoder on the CPU. On 105 real game lines it took 3.7 s with an RTX 4070 and 8 s on the CPU alone (PyTorch: 10 s on the CPU). If the graphics card fails, KanjiLens continues on the CPU. Untick the graphics card in **Settings** to always use the CPU. `scripts/export_reader.py` makes the decoder files from the original model. Versions before 0.5 kept manga-ocr in `%USERPROFILE%\.cache\huggingface\hub\models--kha-white--manga-ocr-base` (about 450 MB): it isn't used any more and can be deleted.
 
-The text reader loads in the background when KanjiLens opens, so Hover starts right away; it doesn't need internet once it is downloaded. Set `preload_reader` to `false` to load it only when it is first needed (it then takes a few seconds). CAT-Translate loads when Hover starts.
+The text reader loads in the background when KanjiLens opens, so Hover starts right away; it doesn't need internet once it is downloaded. Untick preloading in **Settings** to load it only when it is first needed (it then takes a few seconds). CAT-Translate loads when Hover starts.
 
 **CAT-Translate** takes 4.4 GB of video memory (3.3B) or 1.8 GB (1.4B). If the game leaves too little, or without an NVIDIA card, it runs on the CPU, in about a second a sentence. The portable build always runs it on the CPU; the install script adds what it needs for NVIDIA cards. To go back to Argos, delete `models` from the data folder. `kanjilens setup --cat` downloads it too.
 
-Hotkeys can be changed in `settings.json` (`hover_hotkey`, `known_hotkey`, `unknown_hotkey`, `translate_hotkey`, `hotkey`, `live_hotkey`).
+Hotkeys are changed in **Settings**; `settings.json` still holds them (`hover_hotkey`, `known_hotkey`, `unknown_hotkey`, `study_hotkey`, `translate_hotkey`, `hotkey`, `live_hotkey`).
 
 ## Limitations
 

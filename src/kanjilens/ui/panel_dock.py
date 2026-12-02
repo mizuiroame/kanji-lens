@@ -114,6 +114,11 @@ class PanelDock(QObject):
         self._timer.start()
         self.update()
 
+    def set_width(self, width: int) -> None:
+        self._width = width
+        if self._game is not None:
+            self.attach(self._game, self._layout, self._side, width)
+
     def set_layout(self, layout: str, side: str) -> None:
         if self._game is None:
             self._layout, self._side = layout, side

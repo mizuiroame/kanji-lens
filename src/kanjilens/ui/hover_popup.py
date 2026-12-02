@@ -7,6 +7,8 @@ reads its own popups.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QScreen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLayout, QVBoxLayout, QWidget
@@ -29,6 +31,10 @@ MAX_COLUMN_SHARE = 0.4  # on a narrow screen the sentence still needs room
 SENTENCE_RUBY_SCALE = 0.65  # furigana big enough to read at a glance (13pt)
 SENTENCE_MIN_RUBY_PT = 13.0
 UNDERLINE_PX = 3
+WORD_GAP_PX = 10  # between the word on the game and the card
+CLEAR_GAP_PX = 8  # between the card and a window it keeps off (the game panel)
+MIN_ROOM_PX = 600  # the card at 100 % text is comfortable from here; less, and it is narrowed to fit
+HARD_FLOOR_PX = 360  # narrower than this beside that window, the card goes over it after all
 
 OVERLAY_FLAGS = (
     Qt.WindowType.FramelessWindowHint
@@ -73,7 +79,7 @@ class HoverCard(QWidget):
         caption.setObjectName("caption")
         self.sentence = RubyView()
         self.sentence.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.translation = QLabel(wordWrap=True)
+        self.translation = QLabel(wordWrap=True, textFormat=Qt.TextFormat.RichText)  # the word's meaning marked
         translation_caption = QLabel("TRANSLATION · machine, approximate")
         translation_caption.setObjectName("caption")
         right = QVBoxLayout()
@@ -106,6 +112,8 @@ class HoverCard(QWidget):
         layout.addLayout(columns)
         layout.addWidget(self.footer)
         self._excluded = False
+        self._keep_clear: Callable[[], QRect | None] = lambda: None
+        self._room: int | None = None  # the width left beside the window it keeps off
         self._header_html = ""
         self.set_text_percent(100)
 
@@ -140,8 +148,14 @@ class HoverCard(QWidget):
         self.translation.setText(text)
         self._fit()
 
+    def set_keep_clear(self, area: Callable[[], QRect | None]) -> None:
+        """A window the card must not cover (global rect, None while there is none), such as the game panel."""
+        self._keep_clear = area
+
     def _fit(self) -> None:
         widest = self.screen().availableGeometry().width() - SCREEN_MARGIN_PX
+        if self._room is not None:
+            widest = min(widest, self._room)
         width = min(round(CARD_WIDTH * self._percent / 100), widest)
         self.header.setFixedWidth(min(round(WORD_COLUMN_PX * self._percent / 100), round(width * MAX_COLUMN_SHARE)))
         for _ in range(2):  # the sentence only knows its height once it has the new width
@@ -149,16 +163,42 @@ class HoverCard(QWidget):
             self.resize(width, self.layout().totalHeightForWidth(width))
 
     def show_near(self, cursor: QPoint) -> None:
-        target = go_to_screen(self, cursor)
-        if not self.isVisible():
-            self._fit()  # the position below depends on the size
-        screen = target.availableGeometry()
+        screen = self._screen_at(cursor)
         pos = cursor + CURSOR_OFFSET
-        if pos.x() + self.width() > screen.right():
+        if pos.x() + self.width() > screen.right() + 1:
             pos.setX(cursor.x() - self.width() - CURSOR_OFFSET.x())
-        if pos.y() + self.height() > screen.bottom():
+        if pos.y() + self.height() > screen.bottom() + 1:
             pos.setY(cursor.y() - self.height() - CURSOR_OFFSET.y())
-        self.move(max(screen.left(), pos.x()), max(screen.top(), pos.y()))
+        self._appear(screen, pos)
+
+    def show_by(self, word: list[QRect]) -> None:
+        """Under the word on the game (over it when there is no room), still while the mouse is on it."""
+        bounds = word[0]
+        for rect in word[1:]:
+            bounds = bounds.united(rect)
+        screen = self._screen_at(bounds.center())
+        pos = QPoint(min(bounds.left(), screen.right() + 1 - self.width()), bounds.bottom() + WORD_GAP_PX)
+        if pos.y() + self.height() > screen.bottom() + 1:
+            pos.setY(bounds.top() - WORD_GAP_PX - self.height())
+        self._appear(screen, pos)
+
+    def _screen_at(self, point: QPoint) -> QRect:
+        """Where the card may go: the screen of ``point``, without the window it keeps off."""
+        target = go_to_screen(self, point)
+        area = free_area(target.availableGeometry(), self._keep_clear(), point.x(),
+                         min_room=round(MIN_ROOM_PX * self._percent / 100))
+        room = area.width() if area != target.availableGeometry() else None
+        if room != self._room:
+            self._room = room
+            self._fit()  # narrower beside the panel, or the full width again
+        elif not self.isVisible():
+            self._fit()  # the position depends on the size
+        return area
+
+    def _appear(self, area: QRect, pos: QPoint) -> None:
+        x = max(area.left(), min(pos.x(), area.right() + 1 - self.width()))
+        y = max(area.top(), min(pos.y(), area.bottom() + 1 - self.height()))  # a tall card stays on screen
+        self.move(x, y)
         if not self.isVisible():
             self.show()
             self._fit()
@@ -173,6 +213,26 @@ class HoverCard(QWidget):
         painter.setBrush(fill)
         painter.setPen(QPen(QColor(theme.SEAL), 1.2))
         painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 10, 10)
+
+
+def free_area(screen: QRect, clear: QRect | None, near_x: int, min_room: int = MIN_ROOM_PX) -> QRect:
+    """The part of the screen beside ``clear`` on the side of ``near_x`` (or the wider one), or all of it
+    when ``clear`` isn't on this screen or leaves no usable room. ``clear`` counts as full height: the game
+    panel is as tall as the game.
+
+    Covering the game is better than covering the panel: a side narrower than ``min_room`` is still taken
+    (the card is narrowed to it) while it is at least HARD_FLOOR_PX."""
+    if clear is None or not clear.intersects(screen):
+        return screen
+    left = QRect(screen.left(), screen.top(), clear.left() - CLEAR_GAP_PX - screen.left(), screen.height())
+    right = QRect(clear.right() + 1 + CLEAR_GAP_PX, screen.top(), screen.right() - clear.right() - CLEAR_GAP_PX,
+                  screen.height())
+    sides = [side for side in (left, right) if side.width() >= min_room]
+    if not sides:
+        wider = max(left, right, key=QRect.width)
+        return wider if wider.width() >= HARD_FLOOR_PX else screen
+    on_side = [side for side in sides if side.left() <= near_x <= side.right()]
+    return (on_side or sorted(sides, key=QRect.width, reverse=True))[0]
 
 
 class WordHighlight(QWidget):

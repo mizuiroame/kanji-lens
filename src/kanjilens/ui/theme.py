@@ -105,6 +105,11 @@ def stylesheet() -> str:
     QPushButton:pressed {{ background: {SEAL_SOFT}; }}
     QPushButton:default {{ border-color: {SEAL}; }}
     QLabel#caption {{ color: {PAPER_DIM}; font-size: 9pt; }}
+    QLabel#heading {{ color: {RUBY}; font-size: 15pt; font-weight: 600; padding-bottom: 6px; }}
+    QLabel#problem {{ color: {SEAL}; }}
+    QSpinBox, QDoubleSpinBox, QComboBox {{
+        background: {INK_RAISED}; border: 1px solid {INK_LINE}; border-radius: 6px; padding: 4px 8px;
+    }}
     QStatusBar {{ color: {PAPER_DIM}; border-top: 1px solid {INK_LINE}; }}
     QTabWidget::pane {{ border: none; }}
     QTabBar::tab {{ background: transparent; color: {PAPER_DIM}; padding: 8px 14px; border-bottom: 2px solid transparent; }}
