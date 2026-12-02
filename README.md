@@ -7,6 +7,8 @@ Read Japanese in PC games: **point the mouse at any word in the game** and get i
 - **Reads text where it is.** It finds every line in the game window on busy backgrounds, ignores the game's own furigana, and handles horizontal and vertical text.
 - **Furigana only where you need it.** Mark words or single kanji as known and their furigana disappears, in every conjugation.
 - **Offline dictionary** (JMdict, 200k+ entries) with grammar of the inflected form (〜ている, 〜られる, 〜てくれ…).
+- **Grammar notes** for each line, offline: particles, conjugations and set phrases (〜なければならない, 〜てから, 〜のに…), each rule tested against the dictionary the app ships.
+- **Game panel**: a card for every line of the game, beside the game window or sharing the screen with it.
 - **JLPT level** (N5–N1) of every word.
 - **Sentence translation**, offline and approximate: Argos Translate, or **CAT-Translate**, much better with dialogue (a download from the Sentence tab, 1.4 GB, or 3.4 GB if your NVIDIA card has 10 GB or more).
 - Never takes clicks or focus from the game.
@@ -66,6 +68,20 @@ How it copes with real games:
 - **Covered windows.** The window's own content is captured, so it works even with other windows on top. Cards only appear when the mouse is really over the game.
 - Menus and Latin-only text, such as emulator menu bars, are ignored.
 
+## Game panel
+
+<img src="docs/panel.png" alt="The game panel: cards with a line of the game in large type with furigana, its translation, grammar notes and buttons to study its words" width="40%" align="right">
+
+Press **Game panel** (**Ctrl+G**) and pick the game's window. A column of cards sticks to the side of the game and follows it; the main window gets out of the way.
+
+- **A card for each line** the game shows: the Japanese with furigana and JLPT colours, its translation, up to three grammar notes, and **+ word** buttons for its hardest words you don't know yet (they go to Study with the sentence and a picture of the game). Text typed letter by letter stays one card.
+- **Translate** (**Ctrl+Alt+T** from anywhere, even with the game in front) makes cards for everything on screen now, also lines that have been there a while. Untick **Follow the game** to get cards only this way.
+- Click a word for its meaning, right-click it for its menu. **Edit** corrects a misread line, **Reader** opens it in the main window, **✕** removes it.
+- **Layout**: *Beside the game* (on the next screen when there is no room, over the game's edge when it fills your only screen), or *Arrange the screen*: the game as big as it fits, keeping its shape, with the panel at its side; the game goes back where it was when the panel closes. A game in exclusive fullscreen can't have anything over it: set it to borderless or windowed.
+- Clicking the cards leaves the keyboard to the game. The panel has its own **Study** tab.
+
+<br clear="right">
+
 ## Other ways to read
 
 - **Live panel** (**Ctrl+Alt+L**). Draw a box around a fixed dialogue box once, and a floating panel re-renders every new line with furigana and JLPT colours.
@@ -84,7 +100,7 @@ kanjilens known add 食べる 日 本
 ```bash
 kanjilens read "今日はいい天気ですね"     # furigana + levels + definitions in the terminal
 kanjilens ocr screenshot.png              # OCR an image file
-kanjilens hover | live | capture          # control the running app (e.g. from a shortcut)
+kanjilens hover | panel | live | capture  # control the running app (e.g. from a shortcut)
 ```
 
 ## How it works
@@ -108,12 +124,13 @@ The text reader loads in the background when KanjiLens opens, so Hover starts ri
 
 **CAT-Translate** takes 4.4 GB of video memory (3.3B) or 1.8 GB (1.4B). If the game leaves too little, or without an NVIDIA card, it runs on the CPU, in about a second a sentence. To go back to Argos, delete `models` from the data folder. `kanjilens setup --cat` downloads it too.
 
-Hotkeys can be changed in `settings.json` (`hover_hotkey`, `known_hotkey`, `unknown_hotkey`, `hotkey`, `live_hotkey`).
+Hotkeys can be changed in `settings.json` (`hover_hotkey`, `known_hotkey`, `unknown_hotkey`, `translate_hotkey`, `hotkey`, `live_hotkey`).
 
 ## Limitations
 
 - **Translation is machine translation of modest quality.** Small offline models struggle with literary Japanese. Use the word meanings and the sentence breakdown to really understand a line.
-- **Readings come from the dictionary**, so a name with a special reading in a story shows the common reading.
+- **Readings come from the dictionary**, so a name with a special reading in a story shows the common reading until you mark it.
+- **Grammar notes cover the common patterns**, not every one; where the dictionary can't tell two meanings apart, the note says so instead of guessing.
 - **JLPT levels are approximate.** There have been no official vocabulary lists since 2010, so these come from the community lists (Jonathan Waller / tanos.co.uk).
 - **The first read of a screen takes a few seconds** while the OCR model loads. A small notice over the game says so.
 
