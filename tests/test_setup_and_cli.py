@@ -77,6 +77,7 @@ def test_setup_downloads_the_text_reader_once(monkeypatch, capsys):
     from kanjilens import cli, ocr
 
     monkeypatch.setattr("kanjilens.setup_data.run_setup", lambda **kwargs: None)
+    monkeypatch.setattr(ocr, "is_available", lambda: True)  # CI installs no onnxruntime
     downloads = []
 
     def install(report):
