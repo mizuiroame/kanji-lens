@@ -73,6 +73,8 @@ class Preferences(QObject):
         if STUDY_FIELDS & changes.keys():
             window.study_panel.set_options(new.study_include_known, new.study_new_per_day)
         window.panel.apply_settings(new, changes.keys())
+        if "game_voice" in changes:
+            window.voice.apply_setting(new.game_voice)
         if HOTKEY_FIELDS & changes.keys():
             window.hotkeysChanged.emit()
         if changes.get("check_updates"):

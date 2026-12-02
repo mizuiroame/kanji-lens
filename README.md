@@ -57,6 +57,10 @@ On Linux, `scripts/install-linux.sh` does the same into `~/.local`. Window track
 
 **Ctrl+Alt+S** adds the word under the mouse to **Study**, with its sentence, translation and a picture of the game (in the reader: right-click, or S). The Study tab asks for each word just before you would forget it, scheduled with [FSRS](https://github.com/open-spaced-repetition/py-fsrs): Japanese first, then the reading and the meaning; click the picture to enlarge it. It can include the words you already know.
 
+With the answer, **▶ Voice** (V) plays **the game saying that line**: while hover is on, the last seconds of sound stay in memory, and only the line of a word you add is kept with it (a few KB; it can be turned off in Settings). **Say** (S) has Windows read the word aloud; it needs Windows' free Japanese voice, and the first time it is missing KanjiLens opens Speech settings so you can add it.
+
+**Anki**: the **Anki** button of Study sends every word to Anki through the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on while Anki is open, or saves them as a deck file (`.apkg`) to import. Each note has the word, its reading and meanings, the sentence with the word in bold, its translation, the picture and the voice of the game, in the deck *KanjiLens*. With Anki open, each word you add goes there too (Settings → Study); sending again updates a word instead of making it twice.
+
 **Names** of people are shown as names, not as the word they sound like (あゆみ is Ayumi, not "walking"), and CAT-Translate gets them the way they are read. When the tokenizer misses one or the story reads it its own way (空木 = Utsugi), right-click it in the reader and choose **It's a name…**; the reading can be typed in kana or in our alphabet, and from then on it is used everywhere.
 
 While hover mode is on, the main window becomes a companion for a second monitor: the top panel keeps **everything read from the game** (click a line you missed), and the reader and the Word tab follow the mouse. It only minimises itself when it covers the game. **Furigana** and **JLPT colors** also change the hover card.
@@ -80,13 +84,14 @@ Press **Game panel** (**Ctrl+G**) and pick the game's window. A column of cards 
 - **It follows the mouse.** Point at a word in the game and the panel shows the card of that line, with the word and its English meaning marked.
 - Click a word for its meaning (a click elsewhere closes it), right-click it for its menu. **Edit** corrects a misread line, **Reader** opens it in the main window, **✕** removes it.
 - **Layout**: *Beside the game* (on the next screen when there is no room, over the game's edge when it fills your only screen), or *Arrange the screen*: the game as big as it fits, keeping its shape, with the panel at its side; the game goes back where it was when the panel closes. A game in exclusive fullscreen can't have anything over it: set it to borderless or windowed.
+- The cards are **kept between sessions**: the panel opens with the last ones, so you can go on where you left. **Clear** removes them all (the words in Study stay).
 - Clicking the cards leaves the keyboard to the game. The panel has its own **Study** tab.
 
 <br clear="right">
 
 ## Settings and first start
 
-**Settings** (**Ctrl+,**) changes the hotkeys (they work at once, no restart), the graphics card, preloading the text reader, the screenshot folders, how the game panel sits beside the game, and Study (new words a day, known words, retention). The first start shows a short tour of Hover, the panel and the hotkeys; it is always under **Help** (**F1**).
+**Settings** (**Ctrl+,**) changes the hotkeys (they work at once, no restart), the graphics card, preloading the text reader, the screenshot folders, how the game panel sits beside the game, and Study (new words a day, known words, retention, sending new words to Anki, keeping the game's voice). The first start shows a short tour of Hover, the panel and the hotkeys; it is always under **Help** (**F1**).
 
 Once a day KanjiLens asks GitHub whether there is a new version and shows a **New** button if so; nothing else is sent, and it can be turned off in Settings.
 
@@ -162,5 +167,8 @@ KanjiLens code: MIT (see `LICENSE`). Downloaded at setup time, not redistributed
 - **Argos Translate**: MIT; its ja→en model is run directly with CTranslate2
 - **CAT-Translate** (CyberAgent AI Lab, based on Sarashina2.2 by SB Intuitions): MIT. The one exception: copies converted to CTranslate2 are in this repo's `cat-translate-1` release, with their license
 - **PySide6/Qt**: LGPLv3
+- **genanki**: MIT; its dependency **frozendict**: LGPLv3
+- **SoundCard**: BSD; **soundfile** (libsndfile, Opus): BSD / LGPL-2.1
+- **py-fsrs**: MIT; **PyWinRT**: MIT
 
 The screenshot above is an original scene made for this README.

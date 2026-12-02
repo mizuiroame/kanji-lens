@@ -60,6 +60,8 @@ class Settings:
     study_include_known: bool = False
     study_new_per_day: int = 10
     study_retention: float = 0.9  # wanted probability of remembering; higher = more reviews
+    anki_auto_send: bool = True  # a word added to Study goes to Anki too, when it is open with AnkiConnect
+    game_voice: bool = True  # while hover is on, the sound played is kept in memory for the voice of a word added
     # The game panel: a card for each line of the game.
     panel_follow: bool = True  # a card for each new line; False = only when Translate is pressed
     panel_width: int = 420  # logical pixels
@@ -99,6 +101,8 @@ def _valid_number(raw: object, low: float, high: float, default: float) -> float
 def _from_dict(raw: dict) -> Settings:
     known = {f.name for f in fields(Settings)}
     data = {k: v for k, v in raw.items() if k in known}
+    switches = {f.name for f in fields(Settings) if isinstance(getattr(Settings, f.name, None), bool)}
+    data = {k: v for k, v in data.items() if k not in switches or isinstance(v, bool)}  # "false" is not False
     for key in ("fixed_region", "live_region"):
         if isinstance(data.get(key), dict):
             data[key] = Region(**data[key])

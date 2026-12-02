@@ -1,2 +1,6 @@
 # Versions the portable build was tested with: test the exe before raising them.
 onnxruntime-directml==1.24.4
+genanki==0.13.1
+SoundCard==0.4.6
+soundfile==0.14.0
+winrt-runtime==4.2.1

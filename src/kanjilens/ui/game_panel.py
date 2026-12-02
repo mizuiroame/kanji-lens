@@ -56,6 +56,7 @@ class GamePanel(QWidget):
     followChanged = Signal(bool)
     openMainRequested = Signal()
     layoutChosen = Signal(str, str)  # beside | arrange, auto | left | right
+    clearRequested = Signal()
     closed = Signal()
 
     def __init__(self, study: QWidget, follow: bool, hotkey: str, layout: str = "beside", side: str = "auto") -> None:
@@ -93,6 +94,9 @@ class GamePanel(QWidget):
         top = QHBoxLayout()
         top.addWidget(self.follow)
         top.addStretch(1)
+        self.clear_button = QToolButton(text="Clear", toolTip="Remove every card, also those kept from earlier",
+                                        autoRaise=True, clicked=self.clearRequested)
+        top.addWidget(self.clear_button)
         top.addWidget(self.layout_button)
         top.addWidget(self.open_main)
         self.translate = QPushButton(clicked=self.translateRequested)
@@ -166,6 +170,14 @@ class GamePanel(QWidget):
             self._stick_to_bottom, self._left_for_hover = True, False
         self.empty.hide()
         self.cards_layout.addWidget(view)
+
+    def remove_all(self) -> None:
+        """Every card goes: the panel is empty again."""
+        views = [self.cards_layout.itemAt(i).widget() for i in range(self.cards_layout.count())]
+        for view in views:
+            if isinstance(view, GameCardView):
+                self.remove_card(view)
+        self.empty.show()
 
     def remove_card(self, view: GameCardView) -> None:
         self.cards_layout.removeWidget(view)

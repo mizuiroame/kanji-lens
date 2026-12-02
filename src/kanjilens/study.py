@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS study_cards (
     start INTEGER NOT NULL DEFAULT 0,
     translation TEXT NOT NULL DEFAULT '',
     image BLOB,
+    audio BLOB,
     was_known INTEGER NOT NULL DEFAULT 0,
     created REAL NOT NULL,
     due REAL NOT NULL,
@@ -63,6 +64,7 @@ class Context:
     start: int = 0  # of the word within the sentence
     translation: str = ""
     image: bytes | None = None  # JPEG of the game
+    audio: bytes | None = None  # Ogg Opus: the game's voice saying the line
 
 
 @dataclass(frozen=True)
@@ -151,6 +153,13 @@ class StudyStore:
                  retention: float = DEFAULT_RETENTION, fuzz: bool = True) -> None:
         self._conn = sqlite3.connect(str(path))
         self._conn.executescript(_SCHEMA)
+        if "audio" not in self._columns():  # from before 0.7
+            try:
+                with self._conn:
+                    self._conn.execute("ALTER TABLE study_cards ADD COLUMN audio BLOB")
+            except sqlite3.OperationalError as error:
+                if "duplicate column" not in str(error):
+                    raise  # else another KanjiLens started at the same moment added it
         self._clock = clock
         self._fuzz = fuzz
         self.set_retention(retention)
@@ -167,6 +176,9 @@ class StudyStore:
 
     def close(self) -> None:
         self._conn.close()
+
+    def _columns(self) -> set[str]:
+        return {row[1] for row in self._conn.execute("PRAGMA table_info(study_cards)")}
 
     # --- cards -------------------------------------------------------------
     def add(self, lemma: str, context: Context = Context(), was_known: bool = False) -> bool:
@@ -197,8 +209,8 @@ class StudyStore:
 
     def _set_context(self, lemma: str, context: Context) -> None:
         self._conn.execute(
-            "UPDATE study_cards SET sentence = ?, start = ?, translation = ?, image = ? WHERE lemma = ?",
-            (context.sentence, context.start, context.translation, context.image, lemma),
+            "UPDATE study_cards SET sentence = ?, start = ?, translation = ?, image = ?, audio = ? WHERE lemma = ?",
+            (context.sentence, context.start, context.translation, context.image, context.audio, lemma),
         )
 
     def fill_translation(self, sentence: str, translation: str) -> bool:
@@ -227,12 +239,21 @@ class StudyStore:
         row = self._conn.execute(f"SELECT {_COLUMNS} FROM study_cards WHERE lemma = ?", (lemma,)).fetchone()
         return StudyCard(*row) if row else None
 
+    def lemmas(self) -> list[str]:
+        """The words marked to learn (not the known ones that come along), the oldest first."""
+        rows = self._conn.execute("SELECT lemma FROM study_cards WHERE source = ? ORDER BY created", (MARKED,))
+        return [row[0] for row in rows]
+
     def is_marked(self, lemma: str) -> bool:
         card = self.card(lemma)
         return card is not None and card.source == MARKED
 
     def image(self, lemma: str) -> bytes | None:
         row = self._conn.execute("SELECT image FROM study_cards WHERE lemma = ?", (lemma,)).fetchone()
+        return row[0] if row else None
+
+    def audio(self, lemma: str) -> bytes | None:
+        row = self._conn.execute("SELECT audio FROM study_cards WHERE lemma = ?", (lemma,)).fetchone()
         return row[0] if row else None
 
     def is_empty(self) -> bool:

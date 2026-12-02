@@ -26,14 +26,17 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSpinBox,
     QTextBrowser,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+from .. import voice
 from ..annotate import AnnotatedWord, without_ruby, word_at, word_spans
 from ..config import MAX_NEW_PER_DAY
 from ..dictionary.lookup import Entry
@@ -95,7 +98,7 @@ class _Unscrolled(QTextBrowser):
         frame = self.height() - self.viewport().height()
         self.setFixedHeight(math.ceil(size.height()) + max(0, frame))
 
-    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 (Qt API)
+    def wheelEvent(self, event: QWheelEvent) -> None:
         event.ignore()
 
 
@@ -118,10 +121,10 @@ class PictureDialog(QDialog):
         layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
         layout.addWidget(label)
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt API)
+    def mousePressEvent(self, event: QMouseEvent) -> None:
         self.close()
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         self.close()
 
 
@@ -130,6 +133,10 @@ class StudyPanel(QWidget):
     optionsChanged = Signal(bool, int)  # include known words, new per day
     knowRequested = Signal(str)  # mark this word as known
     removeRequested = Signal(str)  # stop studying it
+    ankiSendRequested = Signal()
+    ankiSaveRequested = Signal()
+    ankiHelpRequested = Signal()
+    sayRequested = Signal(str)  # the reading of the word, for Windows to say
 
     def __init__(self, store: StudyStore, known: KnownStore, reader: Reader, include_known: bool, new_per_day: int) -> None:
         super().__init__()
@@ -160,6 +167,18 @@ class StudyPanel(QWidget):
         self._requeue()
 
     # --- construction ------------------------------------------------------
+    def _anki_menu(self) -> QToolButton:
+        button = QToolButton(text="Anki", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup,
+                             toolTip="Your Study words in Anki, with their sentence and picture")
+        menu = QMenu(button)
+        menu.addAction("Send all words to Anki", self.ankiSendRequested.emit)
+        menu.addAction("Save as Anki deck (.apkg)…", self.ankiSaveRequested.emit)
+        menu.addSeparator()
+        menu.addAction("Connect Anki (AnkiConnect add-on)…", self.ankiHelpRequested.emit)
+        button.setMenu(menu)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        return button
+
     def _build(self, include_known: bool, new_per_day: int) -> None:
         self.include_known = QCheckBox("Include known words", checked=include_known)
         self.include_known.setToolTip("Also review the words you marked as known. They come in a few a day, after the ones you marked to learn.")
@@ -197,11 +216,24 @@ class StudyPanel(QWidget):
         self.undo_button = QPushButton("Undo")
         self.undo_button.setToolTip("Take back the last answer  (Ctrl+Z)")
         self.undo_button.clicked.connect(self.undo)
+        self.voice_button = QPushButton("▶ Voice")
+        self.voice_button.setToolTip("The game saying its line  (V)")
+        self.voice_button.clicked.connect(self.play_voice)
+        self.voice_button.hide()
+        self.say_button = QPushButton("Say")
+        self.say_button.setToolTip("Windows says the word  (S)")
+        self.say_button.clicked.connect(self.say)
+        self.say_button.hide()
+        self.play_audio = voice.play
         self.remove_button = QPushButton("Stop studying this word")
         self.remove_button.clicked.connect(self.remove)
+        self.anki_button = self._anki_menu()
         more = QHBoxLayout()
         more.addWidget(self.undo_button)
+        more.addWidget(self.voice_button)
+        more.addWidget(self.say_button)
         more.addStretch(1)
+        more.addWidget(self.anki_button)
         more.addWidget(self.remove_button)
 
         layout = QVBoxLayout(self)
@@ -212,10 +244,12 @@ class StudyPanel(QWidget):
         layout.addLayout(notice)
         layout.addLayout(answers)
         layout.addLayout(more)
-        for button in (self.show_button, self.undo_button, self.remove_button, self.know_button, *self.rating_buttons.values()):
+        for button in (self.show_button, self.undo_button, self.remove_button, self.voice_button, self.say_button, self.know_button, *self.rating_buttons.values()):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space must not press the last button again
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._shortcut("Ctrl+Z", self.undo)
+        self._shortcut("V", self.play_voice)
+        self._shortcut("S", self.say)
         for key in ("Space", "Return", "Enter"):
             self._shortcut(key, self._space)
         for rating in Rating:
@@ -325,6 +359,8 @@ class StudyPanel(QWidget):
                 button.setText(f"{RATING_NAMES[rating]}\n{short_interval(previews[rating])}")
                 button.setToolTip(f"Key {int(rating)}")
         self.undo_button.setEnabled(bool(self._answers))
+        self.voice_button.setVisible(self._voice() is not None)
+        self.say_button.setVisible(self._card is not None and self._revealed)
         self.remove_button.setVisible(self._card is not None and self._store.is_marked(self._card.lemma))
         self.notice.setText(f"You remember {self._learned} well by now." if self._learned else "")
         self.notice.setVisible(self._learned is not None)
@@ -342,6 +378,26 @@ class StudyPanel(QWidget):
         text = card.sentence or card.lemma
         words = self._reader.annotate(text)
         return words, word_at(word_spans(text, words), card.start if card.sentence else 0)
+
+    def _voice(self) -> bytes | None:
+        """The game's voice with the word: only with the answer, as it says the word."""
+        if self._card is None or not self._revealed:
+            return None
+        return self._store.audio(self._card.lemma)
+
+    def say(self) -> None:
+        """The word's reading (the kanji alone could be read another way)."""
+        if self._card is None or not self._revealed:
+            return
+        detail = self._detail(self._card)
+        entries = detail.entries if detail is not None else self._reader.entries(self._card.lemma)
+        readings = entries[0].readings if entries else ()
+        self.sayRequested.emit(readings[0] if readings else self._card.lemma)
+
+    def play_voice(self) -> None:
+        audio = self._voice()
+        if audio:
+            self.play_audio(audio)
 
     # --- answering -------------------------------------------------------------
     def _space(self) -> None:
@@ -381,7 +437,7 @@ class StudyPanel(QWidget):
         """All the tab has; 0 without a picture. From the tab: the scroll bar comes and goes with the height."""
         return 0 if self._picture.isNull() else max(MIN_IMAGE_WIDTH, self.width() - IMAGE_MARGIN)
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt API)
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         if self._revealed and not self._picture.isNull() and event.size().width() != event.oldSize().width():
             self._show_answer()

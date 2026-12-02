@@ -185,6 +185,9 @@ class SettingsDialog(QDialog):
         self.include_known = QCheckBox("Also review the words marked as known", checked=s.study_include_known)
         self.retention = QDoubleSpinBox(minimum=RETENTION_RANGE[0], maximum=RETENTION_RANGE[1], singleStep=0.01,
                                         decimals=2, value=s.study_retention)
+        self.anki_auto = QCheckBox("Send each new word to Anki too, when it is open with AnkiConnect",
+                                   checked=s.anki_auto_send)
+        self.game_voice = QCheckBox("Keep the game's voice with each word added", checked=s.game_voice)
         page = QWidget()
         form = QFormLayout(page)
         form.addRow("New words a day", self.new_per_day)
@@ -192,6 +195,10 @@ class SettingsDialog(QDialog):
         form.addRow("Remembered", self.retention)
         form.addRow(_note("How likely you should be to remember a word when it comes back. "
                           "Higher: it comes back sooner, and there are more reviews a day."))
+        form.addRow(self.anki_auto)
+        form.addRow(self.game_voice)
+        form.addRow(_note("While hover is on, the last seconds of sound stay in memory; only the line of a word "
+                          "you add is kept, with the word. Nothing else is recorded."))
         return page
 
     # --- result ------------------------------------------------------------------------------------
@@ -212,6 +219,8 @@ class SettingsDialog(QDialog):
             study_new_per_day=self.new_per_day.value(),
             study_include_known=self.include_known.isChecked(),
             study_retention=round(self.retention.value(), 2),
+            anki_auto_send=self.anki_auto.isChecked(),
+            game_voice=self.game_voice.isChecked(),
             **{name: edit.value() for name, edit in self.hotkey_edits.items()},
         )
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Protocol
 
 from PySide6.QtCore import QObject, Signal
@@ -30,6 +31,7 @@ class LearningActions(QObject):
     knownChanged = Signal()  # known words or kanji (Study may have changed too)
     studyChanged = Signal()  # only Study
     namesChanged = Signal()  # the texts must be read again, and translated again
+    wordAdded = Signal(str)  # a word new to Study (for Anki)
 
     def __init__(self, known: KnownStore, study: StudyStore, names: NameStore, translations: Translations,
                  status: Callable[..., None], parent: QObject | None = None) -> None:
@@ -38,11 +40,14 @@ class LearningActions(QObject):
         self.known, self.study, self.names = known, study, names
         self.translations = translations
         self._status = status
+        self.voice_for: Callable[[str], bytes | None] = lambda sentence: None  # the game's voice saying it
 
     # --- study -----------------------------------------------------------------
     def start_studying(self, lemma: str, context: Context) -> bool:
         """Add a word to Study (False if it already was). A word to learn is not a known word."""
         was_known = self.known.is_word_known(lemma)
+        if context.audio is None and context.sentence and not self.study.is_marked(lemma):
+            context = replace(context, audio=self.voice_for(context.sentence))
         added = self.study.add(lemma, context, was_known=was_known)
         if context.translation:
             self.study.fill_translation(context.sentence, context.translation)
@@ -54,6 +59,8 @@ class LearningActions(QObject):
             self.knownChanged.emit()
         else:
             self.studyChanged.emit()
+        if added:
+            self.wordAdded.emit(lemma)
         return added
 
     def stop_studying(self, lemma: str) -> None:

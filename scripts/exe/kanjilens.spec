@@ -7,12 +7,14 @@ ROOT = Path(SPECPATH).parents[1]  # noqa: F821 - given by PyInstaller
 SRC = ROOT / "src"
 
 datas = [(str(SRC / "kanjilens" / "assets"), "kanjilens/assets"), (str(ROOT / "LICENSE"), ".")]
-for package in ("rapidocr_onnxruntime", "unidic_lite"):
+for package in ("rapidocr_onnxruntime", "unidic_lite", "soundcard", "_soundfile_data", "genanki"):
     datas += collect_data_files(package)
 
 hidden = [
     "fugashi", "unidic_lite", "pynput.keyboard._win32", "pynput.mouse._win32",
     *collect_submodules("rapidocr_onnxruntime"),
+    "winrt.windows.media.speechsynthesis", "winrt.windows.storage.streams", "winrt.windows.foundation",
+    "winrt.windows.foundation.collections",
 ]
 binaries = collect_dynamic_libs("onnxruntime")  # DirectML.dll with it
 

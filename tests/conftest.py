@@ -17,6 +17,24 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("KANJILENS_HOME", str(tmp_path / "home"))
 
 
+class _Deaf:
+    """Tests never listen to this computer's sound."""
+
+    def __init__(self, ring):
+        self.ring = ring
+
+    def start(self):
+        pass
+
+    def stop(self, wait_s=0):
+        pass
+
+
+@pytest.fixture(autouse=True)
+def no_real_sound(monkeypatch):
+    monkeypatch.setattr("kanjilens.ui.game_voice.LoopbackRecorder", _Deaf)
+
+
 @pytest.fixture
 def known(tmp_path) -> KnownStore:
     store = KnownStore(tmp_path / "user.sqlite")

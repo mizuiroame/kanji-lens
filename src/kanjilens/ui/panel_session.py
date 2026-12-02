@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from PIL import Image
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer
 from PySide6.QtGui import QCursor, QGuiApplication
-from PySide6.QtWidgets import QApplication, QInputDialog
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from ..annotate import word_at, word_spans
 from ..config import PANEL_WIDTH_RANGE, Settings
@@ -45,6 +46,8 @@ STATUS_MS = 4000
 SCREEN_MARGIN = 24
 RETRANSLATE_NEWEST = 12  # after a name is marked; the older cards have their Translate link
 REFRESH_BATCH = 20  # cards drawn again at a time, so a click on a word never freezes the panel
+RESTORE_BATCH = 4  # cards of the last session drawn at a time, between which the panel is painted
+RESTORE_PAUSE_MS = 15
 FEED_MEMORY = 400
 DOCK_STATUS_MS = 8000
 WORD_CARD_CHECK_MS = 200  # how often a word card checks the mouse is still over the panel
@@ -103,7 +106,8 @@ class PanelSession(QObject):
         super().__init__(window)
         self.window = window
         ctx, s = window.ctx, window.ctx.settings
-        self.deck = CardDeck()
+        self.deck = ctx.cards.deck()  # the cards of the last session, shown when the panel first opens
+        self._restored = False
         self.feed = TextFeed()
         self.views: dict[int, GameCardView] = {}
         self._analyses: dict[int, tuple[SentenceAnalysis, tuple[GrammarNote, ...]]] = {}
@@ -127,6 +131,7 @@ class PanelSession(QObject):
         self.dock.statusChanged.connect(lambda message: self.panel.set_status(message, DOCK_STATUS_MS))
         self.panel.layoutChosen.connect(self._set_layout)
         self.panel.translateRequested.connect(self.translate)
+        self.panel.clearRequested.connect(self._ask_clear)
         self.panel.followChanged.connect(lambda on: window.update_settings(panel_follow=on))
         self.panel.openMainRequested.connect(self._open_main)
         self.panel.closed.connect(self._on_closed)
@@ -157,6 +162,8 @@ class PanelSession(QObject):
 
     # --- opening and closing ---------------------------------------------------------------
     def open(self) -> None:
+        if not self._restored:
+            self._restore()
         if not self.visible:
             self._place()
             self.panel.show()
@@ -314,9 +321,18 @@ class PanelSession(QObject):
         return self._picture[1]
 
     def _add(self, text: str, image: Image.Image | None, manual: bool = False) -> LineCard:
+        if not self._restored:
+            self._restore()  # the kept cards first, so the new one comes after them
         self.deck, card = self.deck.add(text, self._jpeg(image), manual)
+        self._keep(self.window.ctx.cards.add, card)
         for card_id in set(self.views) - {c.id for c in self.deck.cards}:  # pushed out by the limit
             self._forget(card_id)
+        self._make_view(card)
+        self._waiting.add(card.id)
+        self._render(card.id)
+        return card
+
+    def _make_view(self, card: LineCard) -> GameCardView:
         view = GameCardView(card.id)
         view.set_font_size(max(MIN_PANEL_PT, self._points))
         view.set_show_ruby(self.window.ctx.settings.show_furigana)
@@ -330,23 +346,60 @@ class PanelSession(QObject):
         view.translateRequested.connect(lambda card_id: self._request(self.deck.card(card_id)))
         self.views[card.id] = view
         self.panel.add_card(view)
-        self._waiting.add(card.id)
-        self._render(card.id)
-        return card
+        return view
 
     def _replace_text(self, card_id: int, text: str) -> None:
         self.deck = self.deck.replace_text(card_id, text)
+        self._keep(self.window.ctx.cards.replace_text, card_id, text)
         self._analyses.pop(card_id, None)
         self._studying.pop(card_id, None)  # its words changed
         self._render(card_id)
 
     def delete(self, card_id: int) -> None:
         self.deck = self.deck.remove(card_id)
+        self._keep(self.window.ctx.cards.remove, card_id)
         self._forget(card_id)
 
-    def _forget(self, card_id: int) -> None:
+    def _ask_clear(self) -> None:
+        if not self.deck.cards:
+            return
+        answer = QMessageBox.question(self.panel, "Clear the panel",
+                                      "Remove every card, also those kept from earlier sessions? "
+                                      "Words already in Study stay there.")
+        if answer == QMessageBox.StandardButton.Yes:
+            self.clear()
+
+    def clear(self) -> None:
+        """Every card goes, here and on disk."""
+        self._hide_word_card()
+        for card_id in list(self.views):
+            self._forget(card_id, keep_view=True)
+        self.panel.remove_all()
+        self.deck = CardDeck((), self.deck.next_id)
+        self._feed_cards.clear()
+        self._keep(self.window.ctx.cards.clear)
+
+    def _keep(self, write, *args) -> None:
+        """On disk; without it the panel goes on, the cards are only not kept."""
+        try:
+            write(*args)
+        except sqlite3.Error as error:
+            log.warning("panel cards not kept: %s", error)
+            self.panel.set_status("The cards can't be kept on disk this session", STATUS_MS)
+
+    def _restore(self) -> None:
+        """The cards of the last session: drawn a few at a time, the newest translated again."""
+        self._restored = True
+        for card in self.deck.cards:
+            self._make_view(card)
+        self._waiting |= set(sorted(self.views, reverse=True)[:RETRANSLATE_NEWEST])
+        self._schedule_refresh(RESTORE_BATCH, RESTORE_PAUSE_MS)
+        if self._waiting:
+            self._stable.start()
+
+    def _forget(self, card_id: int, keep_view: bool = False) -> None:
         view = self.views.pop(card_id, None)
-        if view is not None:
+        if view is not None and not keep_view:
             self.panel.remove_card(view)
         self._analyses.pop(card_id, None)
         self._studying.pop(card_id, None)
@@ -465,12 +518,15 @@ class PanelSession(QObject):
         self._analyses.clear()
         self._schedule_refresh()
 
-    def _schedule_refresh(self) -> None:
+    def _schedule_refresh(self, batch: int = REFRESH_BATCH, pause_ms: int = 0) -> None:
         self._to_refresh = sorted(self.views, reverse=True)
+        self._refresh_batch = batch
+        self._refresh_timer.setInterval(pause_ms)
         self._refresh_timer.start()
 
     def _refresh_some(self) -> None:
-        batch, self._to_refresh = self._to_refresh[:REFRESH_BATCH], self._to_refresh[REFRESH_BATCH:]
+        size = getattr(self, "_refresh_batch", REFRESH_BATCH)
+        batch, self._to_refresh = self._to_refresh[:size], self._to_refresh[size:]
         for card_id in batch:
             self._render(card_id)
         if self._to_refresh:

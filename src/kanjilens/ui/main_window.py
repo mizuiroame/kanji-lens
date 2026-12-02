@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from .. import config, ocr, translate
 from ..annotate import word_at, word_spans
 from ..capture import screen
+from ..card_store import CardStore
 from ..config import Region, Settings
 from ..known import KnownStore
 from ..reader import Reader, SentenceAnalysis
@@ -37,9 +38,11 @@ from ..scene.layout import sentence_span, sentences
 from ..study import Context, StudyStore
 from ..text.chars import is_japanese
 from . import detail_html, theme, word_menu
+from .anki_export import AnkiExport
 from .capture_flow import CaptureFlow
 from .cat_installer import CatInstaller
 from .game_panel import hotkey_text
+from .game_voice import GameVoice
 from .hover_session import HoverSession
 from .image_canvas import ImageCanvas
 from .known_panel import KnownPanel
@@ -48,6 +51,7 @@ from .live_session import LiveSession
 from .panel_session import PanelSession
 from .preferences import Preferences
 from .ruby_view import RubyView
+from .speaker import Speaker
 from .study_panel import StudyPanel
 from .targets import RegionTarget, Target, WindowTarget
 from .text_blocks import TextBlocks
@@ -79,6 +83,7 @@ class AppContext:
     ocr: ocr.OcrEngine
     settings: Settings
     study: StudyStore = field(default_factory=lambda: StudyStore(":memory:"))
+    cards: CardStore = field(default_factory=lambda: CardStore(":memory:"))  # the game panel's, kept
 
 
 class MainWindow(QMainWindow):
@@ -121,6 +126,14 @@ class MainWindow(QMainWindow):
         self.text_blocks.register("card", lambda p, base: self.hover.card.set_text_percent(p))
         self.text_blocks.apply("card")
         self.panel = PanelSession(self)
+        self.voice = GameVoice(self)
+        self.learning.voice_for = self.voice.clip
+        self.speaker = Speaker(self)
+        for study_panel in (self.study_panel, self.panel.study_panel):
+            study_panel.sayRequested.connect(self.speaker.say)
+        self.anki = AnkiExport(self)
+        self.anki.attach(self.study_panel)
+        self.anki.attach(self.panel.study_panel)
         self.text_blocks.register("panel", self.panel.set_text_percent, self.panel.panel.scroll.viewport())
         self.text_blocks.apply("panel")
         self.translateHotkeyPressed.connect(self.panel.translate, Qt.ConnectionType.QueuedConnection)
@@ -691,4 +704,5 @@ class MainWindow(QMainWindow):
         self.capture.stop()
         self.live.stop()
         self.hover.stop()
+        self.voice.stop()  # no thread left in the sound device while Python ends
         super().closeEvent(event)
