@@ -13,6 +13,8 @@ log = logging.getLogger(__name__)
 
 RETENTION_RANGE = (0.7, 0.97)
 PANEL_WIDTH_RANGE = (280, 900)
+PANEL_LAYOUTS = ("beside", "arrange")  # docked at the game's side / the screen shared out with it
+PANEL_SIDES = ("auto", "left", "right")
 MAX_NEW_PER_DAY = 100
 
 
@@ -62,6 +64,8 @@ class Settings:
     panel_follow: bool = True  # a card for each new line; False = only when Translate is pressed
     panel_width: int = 420  # logical pixels
     translate_hotkey: str = "<ctrl>+<alt>+t"
+    panel_layout: str = "beside"
+    panel_side: str = "auto"
 
     def with_changes(self, **changes) -> "Settings":
         return replace(self, **changes)
@@ -99,6 +103,10 @@ def _from_dict(raw: dict) -> Settings:
         data["study_new_per_day"] = int(_valid_number(data["study_new_per_day"], 0, MAX_NEW_PER_DAY, Settings.study_new_per_day))
     if "panel_width" in data:
         data["panel_width"] = int(_valid_number(data["panel_width"], *PANEL_WIDTH_RANGE, Settings.panel_width))
+    if data.get("panel_layout") not in PANEL_LAYOUTS:
+        data.pop("panel_layout", None)
+    if data.get("panel_side") not in PANEL_SIDES:
+        data.pop("panel_side", None)
     if "screenshot_dirs" in data:
         data["screenshot_dirs"] = tuple(str(d) for d in data["screenshot_dirs"])
     return Settings(**data)

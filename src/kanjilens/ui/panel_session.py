@@ -23,7 +23,9 @@ from .game_card_view import CardContent, GameCardView
 from .game_panel import GamePanel
 from .hover_popup import HoverCard
 from .hover_session import snapshot
+from .panel_dock import PanelDock, Win32Game
 from .study_panel import StudyPanel
+from .targets import WindowTarget
 from .translations import text_translation
 
 if TYPE_CHECKING:
@@ -41,6 +43,7 @@ SCREEN_MARGIN = 24
 RETRANSLATE_NEWEST = 12  # after a name is marked; the older cards have their Translate link
 REFRESH_BATCH = 20  # cards drawn again at a time, so a click on a word never freezes the panel
 FEED_MEMORY = 400
+DOCK_STATUS_MS = 8000
 
 
 class _CardHost:
@@ -101,7 +104,10 @@ class PanelSession(QObject):
         self.study_panel.knowRequested.connect(window.learning.know_word)
         self.study_panel.removeRequested.connect(window.learning.stop_studying)
         self.study_panel.changed.connect(self._update_study_count)
-        self.panel = GamePanel(self.study_panel, s.panel_follow, s.translate_hotkey)
+        self.panel = GamePanel(self.study_panel, s.panel_follow, s.translate_hotkey, s.panel_layout, s.panel_side)
+        self.dock = PanelDock(self.panel)
+        self.dock.statusChanged.connect(lambda message: self.panel.set_status(message, DOCK_STATUS_MS))
+        self.panel.layoutChosen.connect(self._set_layout)
         self.panel.translateRequested.connect(self.translate)
         self.panel.followChanged.connect(lambda on: window.update_settings(panel_follow=on))
         self.panel.openMainRequested.connect(self._open_main)
@@ -140,6 +146,19 @@ class PanelSession(QObject):
             self._start_hover()  # the main window makes way once a window is picked, see _on_hover_state
         else:
             self._make_way()
+            self._dock()
+
+    def _dock(self) -> None:
+        """At the game's side, or floating when an area of the screen is read instead of a window."""
+        target, s = self.window.hover.target, self.window.ctx.settings
+        if isinstance(target, WindowTarget):
+            self.dock.attach(Win32Game(target.handle), s.panel_layout, s.panel_side, s.panel_width)
+        else:
+            self.dock.detach()
+
+    def _set_layout(self, layout: str, side: str) -> None:
+        self.window.update_settings(panel_layout=layout, panel_side=side)
+        self.dock.set_layout(layout, side)
 
     def _make_way(self) -> None:
         """The panel takes the place of the main window while the game is played."""
@@ -162,8 +181,10 @@ class PanelSession(QObject):
         self._want_screen = False
         if self._stopping:
             return
+        docked_width = self.dock.width if self.dock.active else self.panel.frameGeometry().width()
+        self.dock.detach()  # an arranged game goes back where it was
         low, high = PANEL_WIDTH_RANGE
-        width = min(high, max(low, self.panel.width()))
+        width = min(high, max(low, docked_width))
         if width != self.window.ctx.settings.panel_width:
             self.window.update_settings(panel_width=width)
         if self._started_hover:
@@ -178,6 +199,7 @@ class PanelSession(QObject):
     def stop(self) -> None:
         """The app is quitting."""
         self._stopping = True
+        self.dock.detach()
         self.panel.close()
         self.word_card.hide()
         self.study_panel.stop()
@@ -187,6 +209,7 @@ class PanelSession(QObject):
             self.feed.new_session()
             if self.visible:
                 self._make_way()  # also after an area of the screen was chosen, which shows the main window again
+                self._dock()
         else:
             self._want_screen = False
             self._started_hover = False

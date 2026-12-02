@@ -4,18 +4,24 @@ Only shows and tells: PanelSession decides what happens."""
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QScrollArea,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+from ..capture import window_frame
 from . import theme
 from .game_card_view import GameCardView
 
@@ -49,9 +55,10 @@ class GamePanel(QWidget):
     translateRequested = Signal()
     followChanged = Signal(bool)
     openMainRequested = Signal()
+    layoutChosen = Signal(str, str)  # beside | arrange, auto | left | right
     closed = Signal()
 
-    def __init__(self, study: QWidget, follow: bool, hotkey: str) -> None:
+    def __init__(self, study: QWidget, follow: bool, hotkey: str, layout: str = "beside", side: str = "auto") -> None:
         super().__init__(None, Qt.WindowType.Tool)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)  # the game keeps the keyboard
         self.setWindowTitle(TITLE)
@@ -80,9 +87,11 @@ class GamePanel(QWidget):
                                 toolTip="A card for each new line; off: only when Translate is pressed")
         self.follow.toggled.connect(self.followChanged)
         self.open_main = QPushButton("Open KanjiLens", clicked=self.openMainRequested)
+        self.layout_button = self._layout_menu(layout, side)
         top = QHBoxLayout()
         top.addWidget(self.follow)
         top.addStretch(1)
+        top.addWidget(self.layout_button)
         top.addWidget(self.open_main)
         self.translate = QPushButton(f"Translate   {hotkey_text(hotkey)}", clicked=self.translateRequested)
         self.translate.setObjectName("translate")
@@ -96,6 +105,40 @@ class GamePanel(QWidget):
         layout.addWidget(self.translate)
         layout.addWidget(self.status)
         self._clear_status = QTimer(self, singleShot=True, timeout=lambda: self.status.setText("Ready"))
+        self.tabs.currentChanged.connect(lambda _: self._update_activation())
+
+    def _layout_menu(self, layout: str, side: str) -> QToolButton:
+        button = QToolButton(text="Layout", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup,
+                             toolTip="Beside the game, or the screen shared out with it")
+        menu = QMenu(button)
+        self._layouts, self._sides = QActionGroup(menu), QActionGroup(menu)
+        for value, text in (("beside", "Beside the game"), ("arrange", "Arrange the screen (moves the game)")):
+            menu.addAction(self._choice(self._layouts, value, text, value == layout))
+        menu.addSeparator()
+        for value, text in (("auto", "Side: where there is room"), ("left", "Side: left"), ("right", "Side: right")):
+            menu.addAction(self._choice(self._sides, value, text, value == side))
+        button.setMenu(menu)
+        return button
+
+    def _choice(self, group: QActionGroup, value: str, text: str, checked: bool) -> QAction:
+        action = QAction(text, group, checkable=True, checked=checked)
+        action.setData(value)
+        action.triggered.connect(lambda: self.layoutChosen.emit(self._layouts.checkedAction().data(),
+                                                                self._sides.checkedAction().data()))
+        return action
+
+    def _update_activation(self) -> None:
+        """Clicking the cards leaves the keyboard to the game; Study needs it for its answers."""
+        if sys.platform != "win32" or not self.isVisible():
+            return
+        cards = self.tabs.currentWidget() is self.scroll
+        window_frame.set_no_activate(int(self.winId()), cards)
+        if not cards:
+            self.activateWindow()  # the answers are typed: no second click to get the keyboard
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._update_activation()
 
     # --- cards ---------------------------------------------------------------------
     def add_card(self, view: GameCardView) -> None:

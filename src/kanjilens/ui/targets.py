@@ -58,6 +58,20 @@ def physical_to_logical(rect: windows.Rect) -> QRect:
     return QRect(rect.x, rect.y, rect.width, rect.height)
 
 
+def logical_to_physical(rect: QRect) -> windows.Rect:
+    """The other way, to move a window with Win32."""
+    for scr in QGuiApplication.screens():
+        geo, dpr = scr.geometry(), scr.devicePixelRatio()
+        if geo.contains(rect.center()):
+            return windows.Rect(
+                geo.x() + round((rect.x() - geo.x()) * dpr),
+                geo.y() + round((rect.y() - geo.y()) * dpr),
+                round(rect.width() * dpr),
+                round(rect.height() * dpr),
+            )
+    return windows.Rect(rect.x(), rect.y(), rect.width(), rect.height())
+
+
 @dataclass
 class WindowTarget:
     handle: int

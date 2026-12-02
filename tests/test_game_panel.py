@@ -1,7 +1,7 @@
 """The game panel: a card for each line of the game, Translate, and the words of a card."""
 
 import pytest
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, QRect
 from PySide6.QtWidgets import QApplication
 
 from kanjilens.ui import panel_session
@@ -229,3 +229,28 @@ def test_choosing_an_area_does_not_bring_the_main_window_back(window, monkeypatc
     window.capture._restore_after_capture()  # the area was chosen
     assert window.isMinimized()
     window.panel.stop()
+
+
+def test_the_panel_docks_to_a_game_window_and_gives_it_back(window, monkeypatch):  # noqa: F811
+    from kanjilens.ui.targets import WindowTarget
+
+    from .test_panel_dock import FakeGame
+
+    game = FakeGame(QRect(300, 200, 1280, 720))
+    monkeypatch.setattr(panel_session, "Win32Game", lambda handle: game)
+    monkeypatch.setattr(window, "toggle_hover", lambda: window.hover.start(WindowTarget(1, "Game")))
+    monkeypatch.setattr(window.hover, "scan", lambda: None)
+    session = window.panel
+    session.open()
+    assert session.dock.active
+    chosen = next(a for a in session.panel._layouts.actions() if a.data() == "arrange")
+    chosen.trigger()
+    assert window.ctx.settings.panel_layout == "arrange" and game.moves
+    session.panel.close()
+    assert game.rect == QRect(300, 200, 1280, 720) and not session.dock.active
+    window.hover.stop()
+    session.stop()
+
+
+def test_an_area_of_the_screen_has_no_window_to_dock_to(panel):
+    assert not panel.dock.active  # FakeTarget is an area, not a window
