@@ -115,6 +115,7 @@ def run(initial_command: str | None = None) -> int:
 
     window.place_on_screen()
     window.show()
+    window.hover.preload()
     if initial_command:
         _dispatch(window, initial_command)
     return app.exec()
@@ -126,7 +127,7 @@ SHUTDOWN_WAIT_MS = 5000
 def _shutdown(window: MainWindow) -> None:
     """Let in-flight OCR/translation finish (bounded), then close the databases."""
     window.live.stop()
-    window.hover.stop()
+    window.hover.close()
     window.study_panel.stop()
     window.cat_installer.stop()
     window.background.wait(SHUTDOWN_WAIT_MS)

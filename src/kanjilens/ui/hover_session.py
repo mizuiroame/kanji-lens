@@ -98,6 +98,8 @@ class HoverSession(QObject):
         self.highlight = WordHighlight()
         self.loading = LoadingOverlay()
         self._starting = False  # between start() and the first text
+        self._preloading = False  # the reader is being loaded ahead (see preload)
+        self._closing = False  # the app is quitting: load nothing more
         self._model_ready = False
         self._empty_scans = 0
         self._session = 0  # results of an earlier start() are ignored
@@ -129,6 +131,41 @@ class HoverSession(QObject):
         return self.target is not None
 
     # --- lifecycle -------------------------------------------------------------
+    def preload(self) -> None:
+        """When the app opens: load the text reader while the game starts, not when Hover is pressed."""
+        ocr = self.window.ctx.ocr
+        if self._closing or not self.window.ctx.settings.preload_reader or ocr.loaded or not ocr.is_cached():
+            return  # not downloaded yet: the first start downloads it
+        self._preloading = True
+        self.window.background.run(self._load_readers, lambda _: self._on_preloaded(None), self._on_preloaded)
+
+    def _load_readers(self) -> None:
+        if not self._closing:
+            self.window.ctx.ocr.warm_up(download=False)
+        if not self._closing:
+            self.detector.warm_up()
+
+    def _on_preloaded(self, error: str | None) -> None:
+        """Hover may have started meanwhile, waiting for this load."""
+        self._preloading = False
+        if error is not None:
+            log.warning("text reader not loaded ahead: %s", error)
+        if not self._starting or self._model_ready:
+            return
+        if self.window.ctx.ocr.loaded:
+            self._on_model_ready(self._session)
+        else:
+            self._load_model(self._session)  # this one may download it, and says why it fails
+
+    def close(self) -> None:
+        """The app is quitting."""
+        self._closing = True
+        self.stop()
+
+    def _warm_up_translator(self) -> None:
+        if not self._closing:
+            translate.warm_up()
+
     def start(self, target: Target) -> None:
         self.stop()
         self.target = target
@@ -138,6 +175,7 @@ class HoverSession(QObject):
         self.window.status(f"Hover mode on: {target.label[:60]} — point at Japanese text", 6000)
         self.stateChanged.emit(True)
         self._begin_loading()
+        self.window.background.run(self._warm_up_translator, lambda _: None, lambda _: None)  # errors are logged
         self.scan()
 
     def stop(self) -> None:
@@ -160,12 +198,15 @@ class HoverSession(QObject):
         self._starting, self._empty_scans = True, 0
         self._model_ready = self.window.ctx.ocr.loaded
         self._update_loading()
-        if not self._model_ready:
-            self.window.background.run(
-                self.window.ctx.ocr.warm_up,
-                lambda _: self._on_model_ready(session),
-                lambda message: self._on_model_failed(session, message),
-            )
+        if not self._model_ready and not self._preloading:  # else _on_preloaded goes on
+            self._load_model(session)
+
+    def _load_model(self, session: int) -> None:
+        self.window.background.run(
+            self.window.ctx.ocr.warm_up,
+            lambda _: self._on_model_ready(session),
+            lambda message: self._on_model_failed(session, message),
+        )
 
     def _on_model_ready(self, session: int) -> None:
         if session == self._session and self._starting:

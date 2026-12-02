@@ -83,7 +83,8 @@ class CatTranslator:
         self._processor = None
         self.device = ""
 
-    def _load(self) -> None:
+    def load(self) -> None:
+        """Done on the first translation, or ahead of it."""
         if self._generator is not None:
             return
         import sentencepiece
@@ -115,7 +116,7 @@ class CatTranslator:
     def translate(self, text: str) -> str:
         if len(text) > MAX_CHARS:
             raise NotTranslated(f"{len(text)} characters are too many")
-        self._load()
+        self.load()
         tokens = build_tokens(self._processor, text)
         try:
             output = self._generate(tokens)

@@ -104,6 +104,8 @@ Your data lives in `%APPDATA%\kanjilens`, or `~/.local/share/kanjilens` on Linux
 
 With an NVIDIA GPU a full screen is read in about 0.4 s instead of 2.7 s (RTX 4070), using about 1 GB of video memory. If the game leaves too little, KanjiLens continues on the CPU. Set `use_gpu` to `false` in `settings.json` to always use the CPU.
 
+The text reader loads in the background when KanjiLens opens, so Hover starts right away; it doesn't need internet once it is downloaded. Set `preload_reader` to `false` to load it only when it is first needed (it then takes a few seconds). CAT-Translate loads when Hover starts.
+
 **CAT-Translate** takes 4.4 GB of video memory (3.3B) or 1.8 GB (1.4B). If the game leaves too little, or without an NVIDIA card, it runs on the CPU, in about a second a sentence. To go back to Argos, delete `models` from the data folder. `kanjilens setup --cat` downloads it too.
 
 Hotkeys can be changed in `settings.json` (`hover_hotkey`, `known_hotkey`, `unknown_hotkey`, `hotkey`, `live_hotkey`).

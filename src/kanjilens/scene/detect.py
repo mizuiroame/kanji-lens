@@ -141,6 +141,9 @@ class TextDetector:
                 )
             return self._model
 
+    def warm_up(self) -> None:
+        self._ensure()
+
     def detect(self, image: Image.Image) -> list[Box]:
         model = self._ensure()
         bgr = np.ascontiguousarray(np.asarray(image.convert("RGB"))[:, :, ::-1])

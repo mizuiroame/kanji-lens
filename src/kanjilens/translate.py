@@ -66,6 +66,23 @@ def reset() -> None:
         _cat, _cat_broken = None, False
 
 
+def warm_up() -> None:
+    """Load CAT-Translate now, so the first sentence doesn't wait for it (4-6 s with the 3.3B).
+    Not before it is needed: it takes up to 4 GB of the graphics card."""
+    global _cat
+    with _LOCK:
+        model = None if _cat_broken else cat_download.installed()
+        if model is None:
+            return
+        try:
+            if _cat is None:
+                _cat = CatTranslator(model, _use_gpu)
+            _cat.load()
+        except Exception:  # the first sentence tries again: the game may have taken the memory just now
+            log.exception("%s could not be loaded ahead", model.title)
+            _cat = None
+
+
 def translate(text: str, spelled_out: str = "") -> str:
     """``spelled_out`` is the text with the names as they are read, which CAT-Translate needs."""
     text = text.strip()

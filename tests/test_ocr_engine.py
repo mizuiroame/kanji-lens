@@ -6,7 +6,7 @@ import types
 import pytest
 from PIL import Image
 
-from kanjilens.ocr import BATCH_PIECES, OcrEngine
+from kanjilens.ocr import BATCH_PIECES, MODEL_NAME, OcrEngine
 from kanjilens.scene.detect import Box
 from kanjilens.scene.tracker import SceneTracker
 
@@ -55,9 +55,13 @@ class _Model:
 def fake_libs(monkeypatch):
     """Stand-ins for manga_ocr and torch; returns how MangaOcr was created."""
     created = []
-    libs = types.SimpleNamespace(created=created, device="cpu", load_error=None, gpu_error=None, freed=[])
+    libs = types.SimpleNamespace(created=created, device="cpu", load_error=None, gpu_error=None, freed=[],
+                                 on_disk=None, sources=[], damaged=False)
 
-    def factory(force_cpu=False):
+    def factory(pretrained_model_name_or_path=MODEL_NAME, force_cpu=False):
+        libs.sources.append(pretrained_model_name_or_path)
+        if libs.damaged and pretrained_model_name_or_path != MODEL_NAME:
+            raise OSError("missing pytorch_model.bin")
         created.append(force_cpu)
         if libs.load_error and not force_cpu:
             raise RuntimeError(libs.load_error)
@@ -67,7 +71,16 @@ def fake_libs(monkeypatch):
     package.MangaOcr, module.post_process = factory, lambda text: text
     torch = types.ModuleType("torch")
     torch.cuda = types.SimpleNamespace(get_device_name=lambda: "Fake RTX", empty_cache=lambda: libs.freed.append(1))
-    for name, mod in (("manga_ocr", package), ("manga_ocr.ocr", module), ("torch", torch)):
+    hub = types.ModuleType("huggingface_hub")
+
+    def snapshot_download(repo_id, local_files_only=False):
+        assert repo_id == MODEL_NAME and local_files_only
+        if libs.on_disk is None:
+            raise FileNotFoundError("not in the cache")  # as LocalEntryNotFoundError is
+        return libs.on_disk
+
+    hub.snapshot_download = snapshot_download
+    for name, mod in (("manga_ocr", package), ("manga_ocr.ocr", module), ("torch", torch), ("huggingface_hub", hub)):
         monkeypatch.setitem(sys.modules, name, mod)
     monkeypatch.setattr("kanjilens.scene.lines.line_pieces", lambda crop, vertical: [crop, crop.resize((7, 7))])
     return libs
@@ -161,3 +174,42 @@ def test_tracker_reads_new_lines_in_one_call_and_caches_them():
     assert [line.text for line in scene.lines] == ["勇者0", "勇者1"]
     tracker.update(frame)
     assert calls == [2] and tracker.ocr_calls == 2
+
+
+def test_model_on_disk_is_loaded_without_asking_the_internet(fake_libs):
+    fake_libs.on_disk = "C:/cache/manga-ocr"
+    engine = OcrEngine()
+    assert engine.is_cached()
+    engine.warm_up()
+    assert fake_libs.sources == ["C:/cache/manga-ocr"]
+
+
+def test_model_not_on_disk_is_downloaded(fake_libs):
+    engine = OcrEngine()
+    assert not engine.is_cached()
+    engine.warm_up()
+    assert fake_libs.sources == [MODEL_NAME]
+
+
+def test_damaged_copy_on_disk_is_downloaded_again(fake_libs):
+    fake_libs.on_disk, fake_libs.damaged = "C:/cache/manga-ocr", True
+    OcrEngine().warm_up()
+    assert fake_libs.sources == ["C:/cache/manga-ocr", MODEL_NAME]
+
+
+def test_reading_on_the_cpu_after_a_gpu_error_also_uses_the_copy_on_disk(fake_libs):
+    fake_libs.on_disk = "C:/cache/manga-ocr"
+    fake_libs.device, fake_libs.gpu_error = "cuda", "CUDA error: device lost"
+    OcrEngine().read_lines([(_crop(30), False)])
+    assert fake_libs.sources == ["C:/cache/manga-ocr"] * 2
+
+
+def test_loading_ahead_never_downloads(fake_libs):
+    from kanjilens.ocr import OcrUnavailable
+
+    with pytest.raises(OcrUnavailable):
+        OcrEngine().warm_up(download=False)
+    fake_libs.on_disk, fake_libs.damaged = "C:/cache/manga-ocr", True
+    with pytest.raises(OcrUnavailable):
+        OcrEngine().warm_up(download=False)
+    assert fake_libs.sources == ["C:/cache/manga-ocr"]

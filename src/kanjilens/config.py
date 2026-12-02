@@ -34,6 +34,7 @@ class Settings:
     use_fixed_region: bool = False
     hotkey: str = "<ctrl>+<alt>+j"
     use_gpu: bool = True  # read text on an NVIDIA GPU when there is one; False = always the CPU
+    preload_reader: bool = True  # load the text reader when the app opens; False = when it is first needed
     font_size: int = 26  # of the reader; the other blocks are in proportion
     text_percent: dict[str, int] = field(default_factory=dict)  # per block, see MainWindow.BLOCKS; missing = 100
     show_jlpt_colors: bool = True

@@ -20,11 +20,24 @@ class SlowOcr(LineOcr):
         super().__init__()
         self._model = None
         self.error = error
+        self.loads = []
 
-    def warm_up(self):
+    def warm_up(self, download=True):
+        self.loads.append(download)
         if self.error:
             raise RuntimeError(self.error)
         self._model = object()
+
+    def is_cached(self):
+        return True
+
+
+class WarmDetector:
+    def __init__(self):
+        self.warmed = 0
+
+    def warm_up(self):
+        self.warmed += 1
 
 
 def _notice(win):
@@ -47,6 +60,86 @@ def test_notice_until_the_first_text(window):  # noqa: F811
     settle(window, scans=3)
     assert window.hover._frame is not None
     assert _notice(window) is None
+
+
+def test_reader_is_loaded_when_the_app_opens(window):  # noqa: F811
+    window.ctx.ocr, window.hover.detector = SlowOcr(), WarmDetector()
+    window.hover.preload()
+    _run_background(window)
+    assert window.ctx.ocr.loaded and window.hover.detector.warmed == 1
+    window.hover.start(FakeTarget())
+    assert _notice(window) == "Reading the screen…"  # no wait for the reader
+
+
+def test_loading_it_when_the_app_opens_can_be_turned_off(window):  # noqa: F811
+    window.ctx.ocr, window.hover.detector = SlowOcr(), WarmDetector()
+    window.ctx.settings = window.ctx.settings.with_changes(preload_reader=False)
+    window.hover.preload()
+    _run_background(window)
+    assert not window.ctx.ocr.loaded and window.hover.detector.warmed == 0
+
+
+def test_reader_not_downloaded_yet_is_not_loaded_when_the_app_opens(window, monkeypatch):  # noqa: F811
+    window.ctx.ocr, window.hover.detector = SlowOcr(), WarmDetector()
+    monkeypatch.setattr(window.ctx.ocr, "is_cached", lambda: False)  # the first start downloads it
+    window.hover.preload()
+    _run_background(window)
+    assert not window.ctx.ocr.loaded
+
+
+def test_reader_that_cannot_load_when_the_app_opens_says_so_on_hover(window):  # noqa: F811
+    window.ctx.ocr, window.hover.detector = SlowOcr("no space left"), WarmDetector()
+    window.hover.preload()
+    _run_background(window)
+    window.hover.start(FakeTarget())
+    _run_background(window)
+    assert "no space left" in _notice(window)
+
+
+def test_reader_is_not_downloaded_by_the_load_when_the_app_opens(window):  # noqa: F811
+    window.ctx.ocr, window.hover.detector = SlowOcr(), WarmDetector()
+    window.hover.preload()
+    _run_background(window)
+    assert window.ctx.ocr.loads == [False]
+
+
+def test_hover_started_while_the_reader_loads_waits_for_that_load(window):  # noqa: F811
+    window.ctx.ocr, window.hover.detector = SlowOcr(), WarmDetector()
+    window.hover.preload()
+    window.hover.start(FakeTarget())  # before the preload is done
+    assert _notice(window) == "Loading the text reader…"
+    _run_background(window)
+    assert window.ctx.ocr.loads == [False]  # not loaded a second time
+    assert _notice(window) == "Reading the screen…"
+
+
+def test_hover_started_while_a_failing_load_runs_tries_again_and_may_download(window):  # noqa: F811
+    window.ctx.ocr, window.hover.detector = SlowOcr("damaged file"), WarmDetector()
+    window.hover.preload()
+    window.hover.start(FakeTarget())
+    _run_background(window)
+    _run_background(window)
+    assert window.ctx.ocr.loads == [False, True]
+    assert "damaged file" in _notice(window)
+
+
+def test_nothing_more_is_loaded_once_the_app_is_closing(window, monkeypatch):  # noqa: F811
+    window.ctx.ocr, window.hover.detector = SlowOcr(), WarmDetector()
+    loads = []
+    monkeypatch.setattr("kanjilens.translate.warm_up", lambda: loads.append(1))
+    window.hover.close()
+    window.hover.preload()
+    window.hover._load_readers()
+    _run_background(window)
+    assert window.ctx.ocr.loads == [] and window.hover.detector.warmed == 0 and loads == []
+
+
+def test_translator_is_loaded_when_hover_starts(window, monkeypatch):  # noqa: F811
+    loads = []
+    monkeypatch.setattr("kanjilens.translate.warm_up", lambda: loads.append(1))
+    window.hover.start(FakeTarget())
+    _run_background(window)
+    assert loads == [1]
 
 
 def test_notice_skips_the_model_step_when_already_loaded(window):  # noqa: F811

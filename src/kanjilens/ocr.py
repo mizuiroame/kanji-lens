@@ -17,6 +17,7 @@ _WHITESPACE = re.compile(r"\s+")
 BATCH_PIECES = 16  # pieces read at once; bounds the video memory taken from the game (~1 GB)
 MAX_TOKENS = 300  # as manga-ocr does
 MIN_CROP_PX = 4
+MODEL_NAME = "kha-white/manga-ocr-base"
 
 
 class OcrUnavailable(RuntimeError):
@@ -41,6 +42,17 @@ def _too_small(image: Image.Image) -> bool:
     return image.width < MIN_CROP_PX or image.height < MIN_CROP_PX
 
 
+def _on_disk() -> str | None:
+    """The downloaded copy of the model. Loading it by name instead asks Hugging Face about
+    every file first, one by one: ~2 s, and nothing works without internet."""
+    try:
+        from huggingface_hub import snapshot_download
+
+        return snapshot_download(MODEL_NAME, local_files_only=True)
+    except (ImportError, OSError):  # not downloaded yet (LocalEntryNotFoundError is an OSError)
+        return None
+
+
 class OcrEngine:
     """Wraps MangaOcr. The model (~450 MB) downloads on first use, then is cached."""
 
@@ -50,7 +62,7 @@ class OcrEngine:
         self._lock = threading.Lock()
         self._infer_lock = threading.Lock()
 
-    def _ensure_model(self):
+    def _ensure_model(self, download: bool = True):
         with self._lock:
             if self._model is None:
                 try:
@@ -60,19 +72,37 @@ class OcrEngine:
                         "OCR is not installed. Run: pip install 'kanjilens[ocr]'"
                     ) from exc
                 log.info("loading manga-ocr model (first run downloads it)")
-                self._model = self._load(MangaOcr)
+                self._model = self._load(MangaOcr, download)
                 log.info("text reader running on %s", self.device)
             return self._model
 
-    def _load(self, factory):
+    def _load(self, factory, download: bool = True):
         try:
-            return factory(force_cpu=not self._use_gpu)
+            return self._create(factory, not self._use_gpu, download)
         except Exception as exc:
             if not self._use_gpu or not _is_gpu_error(exc):
                 raise
             log.warning("the GPU can't be used, reading on the CPU: %s", exc)
             self._use_gpu = False
-            return factory(force_cpu=True)
+            return self._create(factory, True, download)
+
+    @staticmethod
+    def _create(factory, force_cpu: bool, download: bool = True):
+        folder = _on_disk()
+        if folder is not None:
+            try:
+                return factory(folder, force_cpu=force_cpu)
+            except OSError as exc:  # a file is missing or damaged
+                if not download:
+                    raise OcrUnavailable(f"the text reader on disk can't be loaded: {exc}") from exc
+                log.warning("the text reader on disk can't be loaded, downloading it again: %s", exc)
+        if not download:
+            raise OcrUnavailable("the text reader isn't downloaded yet")
+        return factory(MODEL_NAME, force_cpu=force_cpu)
+
+    def is_cached(self) -> bool:
+        """Downloaded: it can be loaded without internet."""
+        return _on_disk() is not None
 
     @property
     def loaded(self) -> bool:
@@ -88,8 +118,9 @@ class OcrEngine:
             return torch.cuda.get_device_name()
         return kind.upper()
 
-    def warm_up(self) -> None:
-        self._ensure_model()
+    def warm_up(self, download: bool = True) -> None:
+        """``download=False``: only from disk, for loading it ahead without anybody waiting."""
+        self._ensure_model(download)
 
     def read(self, image: Image.Image) -> str:
         if _too_small(image):
@@ -134,7 +165,7 @@ class OcrEngine:
         with self._lock:
             self._use_gpu = False
             self._model = None
-            self._model = MangaOcr(force_cpu=True)
+            self._model = self._create(MangaOcr, True)
         try:
             gc.collect()
             torch.cuda.empty_cache()  # give the memory back to the game

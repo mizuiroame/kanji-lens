@@ -293,6 +293,12 @@ class FakeCat:
 
     def __init__(self, model, use_gpu):
         FakeCat.made += 1
+        self.loaded = False
+
+    def load(self):
+        if FakeCat.error:
+            raise FakeCat.error
+        self.loaded = True
 
     def translate(self, text):
         if FakeCat.error:
@@ -354,6 +360,26 @@ def test_without_argos_a_text_cat_cannot_translate_is_not_an_error(both, monkeyp
     FakeCat.error = RuntimeError("missing library")
     with pytest.raises(translate.TranslationUnavailable, match="could not start"):
         translate.translate("猫。")
+
+
+def test_loaded_ahead_and_only_once(both):
+    translate.warm_up()
+    assert translate._cat.loaded and FakeCat.made == 1
+    translate.warm_up()
+    assert translate.translate("猫。") == "from CAT" and FakeCat.made == 1
+
+
+def test_nothing_to_load_ahead_without_cat(both, monkeypatch):
+    monkeypatch.setattr(cat_download, "installed", lambda: None)
+    translate.warm_up()
+    assert FakeCat.made == 0
+
+
+def test_cat_that_cannot_load_ahead_is_tried_again_on_the_first_sentence(both):
+    FakeCat.error = RuntimeError("missing library")
+    translate.warm_up()  # no error: it is only ahead of time
+    FakeCat.error = None
+    assert translate.translate("猫。") == "from CAT" and FakeCat.made == 2  # the game may have taken the memory then
 
 
 def test_installing_it_from_the_command_line(server, monkeypatch, capsys):
