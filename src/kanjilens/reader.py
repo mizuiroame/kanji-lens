@@ -9,8 +9,9 @@ from typing import Protocol
 from .annotate import AnnotatedWord, KnownLookup, annotate_word
 from .dictionary.lookup import Entry
 from .names import NameStore, candidates, mark
-from .text.grammar import conj_form_note
 from .text.chars import has_kanji, to_romaji
+from .text.grammar import conj_form_note
+from .text.grammar_notes import GrammarNote, notes_for
 from .text.tokenizer import MARKED_NAME, Token, Tokenizer
 from .text.words import Word, group
 
@@ -90,6 +91,12 @@ class Reader:
     def annotate(self, text: str) -> list[AnnotatedWord]:
         words = group(self._tokens(text))
         return [annotate_word(w, self._known, self._jlpt(w)) for w in words]
+
+    @staticmethod
+    def grammar_notes(analysis: SentenceAnalysis, limit: int | None = None) -> tuple[GrammarNote, ...]:
+        """From the words already read, so marked names stay names."""
+        tokens = [token for aw in analysis.words for token in aw.word.tokens]
+        return notes_for(tokens, analysis.text, limit=limit)
 
     def analyze(self, text: str, translation: str | None = None) -> SentenceAnalysis:
         words = self.annotate(text)

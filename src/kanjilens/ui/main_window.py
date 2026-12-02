@@ -65,6 +65,7 @@ GAME_READER_HINT = "The text under the mouse appears here: click a word for its 
 LOG_TITLE, PICTURE_TITLE = "Read from the game", "Screenshot"
 BLOCKS = ("log", "reader", "source", "word", "sentence", "known", "study", "card")  # keys of Settings.text_percent
 MIN_READER_PT = 8
+MAX_GRAMMAR_NOTES = 12  # the most useful of a long pasted text
 
 
 @dataclass
@@ -402,7 +403,8 @@ class MainWindow(QMainWindow):
             return
         details = [self.ctx.reader.detail(aw.word) for aw in self._analysis.content_words]
         note = "" if self._analysis.translation is not None else self._translation_note()
-        self._set_html("sentence", detail_html.sentence_html(self._analysis, details, note))
+        grammar = self.ctx.reader.grammar_notes(self._analysis, MAX_GRAMMAR_NOTES)
+        self._set_html("sentence", detail_html.sentence_html(self._analysis, details, note, grammar))
         # Only for what doesn't come on its own: the live panel, a long text, or a failure.
         self.translate_button.setVisible(self._analysis.translation is None and note != TRANSLATING)
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Protocol
@@ -49,6 +50,17 @@ def _name_reading(feat) -> str:
     """UniDic gives some surnames with the の they had of old (橘: タチバナノ); their lemma is the plain reading."""
     lemma = _clean(getattr(feat, "lemma", ""))
     return to_hiragana(lemma) if lemma and all(is_katakana(ch) for ch in lemma) else ""
+
+
+def token_spans(text: str, tokens: Sequence[Token]) -> list[tuple[int, int]]:
+    """Where each token is in the text (the tokenizer drops the spaces)."""
+    spans, pos = [], 0
+    for token in tokens:
+        found = text.find(token.surface, pos)
+        start = found if found >= 0 else pos
+        pos = start + len(token.surface)
+        spans.append((start, pos))
+    return spans
 
 
 class Tokenizer(Protocol):

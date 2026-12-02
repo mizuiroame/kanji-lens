@@ -8,6 +8,7 @@ from html import escape
 from ..dictionary.lookup import Entry
 from ..reader import SentenceAnalysis, WordDetail
 from ..text.chars import kanji_in
+from ..text.grammar_notes import GrammarNote
 from . import theme
 
 MAX_SENSES = 8
@@ -101,7 +102,18 @@ def _breakdown(details: list[WordDetail]) -> str:
     return f'<p style="color:{theme.PAPER_DIM};">WORD BY WORD</p><table width="100%">{"".join(rows)}</table>'
 
 
-def sentence_html(analysis: SentenceAnalysis, details: list[WordDetail] | None = None, note: str = "") -> str:
+def grammar_html(text: str, notes: Sequence[GrammarNote]) -> str:
+    rows = []
+    for n in sorted(notes, key=lambda note: note.start):  # in the order of the text
+        part = text[n.start:n.end]
+        label = "" if n.label.strip("〜") == part else f' <span style="color:{theme.PAPER_DIM};">{escape(n.label)}</span>'
+        rows.append(f'<p style="margin:2px 0;"><span style="color:{theme.RUBY};">{escape(part)}</span>{label}'
+                    f' — {escape(n.note)}</p>')
+    return "".join(rows)
+
+
+def sentence_html(analysis: SentenceAnalysis, details: list[WordDetail] | None = None, note: str = "",
+                  grammar: Sequence[GrammarNote] = ()) -> str:
     """``note`` stands where the translation will be."""
     total = sum(analysis.jlpt_counts.values())
     rows = []
@@ -121,6 +133,8 @@ def sentence_html(analysis: SentenceAnalysis, details: list[WordDetail] | None =
         text = (f'<p style="font-size:15pt; color:{theme.PAPER};">{escape(analysis.translation)}</p>' if analysis.translation
                 else f'<p style="color:{theme.PAPER_DIM};">{escape(note)}</p>')
         parts.append(f'<p style="color:{theme.PAPER_DIM}; margin-bottom:0;">TRANSLATION (machine, approximate)</p>{text}')
+    if grammar:
+        parts.append(f'<p style="color:{theme.PAPER_DIM}; margin-bottom:0;">GRAMMAR</p>{grammar_html(analysis.text, grammar)}')
     if details:
         parts.append(_breakdown(details))
     parts.append(f'<p style="color:{theme.PAPER_DIM};">SENTENCE LEVEL</p><table>{"".join(rows)}</table>')

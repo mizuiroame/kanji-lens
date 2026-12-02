@@ -10,7 +10,7 @@ from pathlib import Path
 import jaconv
 
 from .text.chars import is_japanese, to_hiragana
-from .text.tokenizer import MARKED_NAME, Token
+from .text.tokenizer import MARKED_NAME, Token, token_spans
 
 MAX_NAME_CHARS = 20
 MAX_READING_CHARS = 40
@@ -84,17 +84,6 @@ def _token(surface: str, reading: str) -> Token:
                  pos="名詞", pos2="固有名詞", name_kind=MARKED_NAME)
 
 
-def _spans(text: str, tokens: Sequence[Token]) -> list[tuple[int, int]]:
-    """Where each token is in the text (the tokenizer drops the spaces)."""
-    spans, pos = [], 0
-    for token in tokens:
-        found = text.find(token.surface, pos)
-        start = found if found >= 0 else pos
-        pos = start + len(token.surface)
-        spans.append((start, pos))
-    return spans
-
-
 def mark(text: str, tokens: Sequence[Token], names: Mapping[str, str]) -> list[Token]:
     """The tokens, with each marked name as a single one.
 
@@ -103,7 +92,7 @@ def mark(text: str, tokens: Sequence[Token], names: Mapping[str, str]) -> list[T
     present = sorted((name for name in names if name in text), key=len, reverse=True)
     if not present:
         return list(tokens)
-    spans = _spans(text, tokens)
+    spans = token_spans(text, tokens)
     ends = {end: i for i, (_, end) in enumerate(spans)}
     marked: list[Token] = []
     i = 0
@@ -117,7 +106,7 @@ def mark(text: str, tokens: Sequence[Token], names: Mapping[str, str]) -> list[T
 
 def candidates(text: str, tokens: Sequence[Token], offset: int) -> list[tuple[str, str]]:
     """(name, reading) the word at ``offset`` may be, or be a part of; the word alone comes first."""
-    spans = _spans(text, tokens)
+    spans = token_spans(text, tokens)
     here = next((i for i, (a, b) in enumerate(spans) if a <= offset < b), None)
     if here is None:
         return []
