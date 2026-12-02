@@ -11,6 +11,7 @@ from PySide6.QtCore import QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QWidget
 
+from .. import arranged as arranged_note
 from ..capture import window_frame
 from .panel_geometry import arrange, place
 from .targets import logical_to_physical, physical_to_logical
@@ -31,6 +32,7 @@ class GameWindow(Protocol):
     def resizable(self) -> bool: ...
     def is_foreground(self) -> bool: ...
     def maximize(self) -> None: ...
+    def title(self) -> str: ...
 
 
 class Win32Game:
@@ -57,6 +59,9 @@ class Win32Game:
 
     def maximize(self) -> None:
         window_frame.maximize(self.handle)
+
+    def title(self) -> str:
+        return window_frame.title(self.handle)
 
 
 def available_screens() -> list[QRect]:
@@ -123,6 +128,8 @@ class PanelDock(QObject):
             self.panel.show()
         self._game = None
         self._reset()
+        if original is not None:
+            arranged_note.forget()  # given back below, or the user's place now
         if game is None or original is None or arranged is None:
             return  # never arranged, or moved by the user since: leave it where it is
         if game.state() in {window_frame.GONE, window_frame.MINIMIZED} or not _near(game.frame(), arranged[0]):
@@ -156,6 +163,8 @@ class PanelDock(QObject):
         self._timer.stop()
         if self._hidden:
             self.panel.show()  # it was hidden with the game: it must not stay lost
+        if self._original is not None:
+            arranged_note.forget()
         self._game = None
         self._reset()
         self._tell(GAME_CLOSED)
@@ -176,7 +185,10 @@ class PanelDock(QObject):
             return
         if self._arranged is not None:
             if _near(frame, self._arranged[0]):
-                self._settling = 0
+                if self._settling:  # it got there: keep the place it really took, for after a crash
+                    self._settling = 0
+                    self._arranged = (QRect(frame), self._arranged[1])
+                    arranged_note.remember(game, self._original, frame, self._was_maximized)
                 return  # as arranged
             if self._settling > 0:
                 self._settling -= 1
@@ -221,6 +233,7 @@ class PanelDock(QObject):
         game.move(game_rect)
         self._put(panel_rect)
         self._arranged, self._settling = (game_rect, panel_rect), SETTLE_TICKS
+        arranged_note.remember(game, self._original, game_rect, self._was_maximized)  # in case KanjiLens dies
 
     def _put(self, rect: QRect) -> None:
         """The whole window there, its title bar included."""

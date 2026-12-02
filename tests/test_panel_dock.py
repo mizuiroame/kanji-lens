@@ -16,7 +16,7 @@ GAME = QRect(100, 100, 1200, 700)
 class FakeGame:
     def __init__(self, rect=GAME, can_resize=True):
         self.rect, self.kind, self.can_resize, self.moves = rect, "normal", can_resize, []
-        self.foreground, self.maximized_again = True, 0
+        self.foreground, self.maximized_again, self.handle = True, 0, 42
 
     def frame(self):
         return None if self.kind in {"minimized", "gone"} else QRect(self.rect)
@@ -41,6 +41,9 @@ class FakeGame:
     def maximize(self):
         self.maximized_again += 1
         self.kind = "maximized"
+
+    def title(self):
+        return "Fake game"
 
 
 @pytest.fixture(scope="module")
@@ -203,3 +206,23 @@ def test_over_the_edge_the_panel_is_raised_only_when_the_game_comes_to_the_front
     game.foreground = True
     dock.update()
     assert raised == [1, 1]
+
+
+def test_a_note_is_kept_while_the_screen_is_arranged_and_removed_after(dock):
+    from kanjilens import arranged
+
+    game = FakeGame(QRect(300, 200, 1280, 720))
+    dock.attach(game, "arrange", "right", 420)
+    assert arranged._path().exists()
+    dock.detach()
+    assert not arranged._path().exists() and game.rect == QRect(300, 200, 1280, 720)
+
+
+def test_the_note_goes_when_the_game_closes(dock):
+    from kanjilens import arranged
+
+    game = FakeGame(QRect(300, 200, 1280, 720))
+    dock.attach(game, "arrange", "right", 420)
+    game.kind = "gone"
+    dock.update()
+    assert not arranged._path().exists()

@@ -119,6 +119,8 @@ class HoverSession(QObject):
         self._last_shown = None
         self._shown_image: Image.Image | None = None  # the game when the card came up
         self._last_press: tuple[str | None, float] = (None, 0.0)
+        self._last_study: tuple[str | None, float] = (None, 0.0)
+        self._redraws = 0  # refresh_known calls: to redraw the card once, not twice
         self._scan = QTimer(self, interval=SCAN_INTERVAL_MS, timeout=self.scan)
         self._cursor = QTimer(self, interval=CURSOR_INTERVAL_MS, timeout=self.track_cursor)
         self._hide_notice = QTimer(self, singleShot=True, interval=LOADING_NOTICE_MS, timeout=self.loading.hide)
@@ -480,16 +482,30 @@ class HoverSession(QObject):
         lemma, last = self._hovered_lemma, self._last_shown
         if lemma is None or last is None or not (self.card.isVisible() or self._recently_hovered()):
             return
+        now = time.monotonic()
+        if self._last_study[0] == lemma and now - self._last_study[1] < BOUNCE_SECONDS:
+            return  # a key bounce: once is enough
+        self._last_study = (lemma, now)
         paragraph, start, _ = last
         s0, s1 = sentence_span(paragraph.text, start)
         sentence = paragraph.text[s0:s1]
         picture = snapshot(self._shown_image) if self._shown_image is not None else None
-        added = self.window.start_studying(lemma, Context(sentence, start - s0, self.translations.translation(sentence), picture))
-        message = "added to Study" if added else "already in Study"
+        self._show_flash(lemma, "added to Study")  # a known word redraws the card while it is added: with this
+        redrawn = self._redraws
+        try:
+            added = self.window.start_studying(lemma, Context(sentence, start - s0, self.translations.translation(sentence), picture))
+        except Exception:
+            self._flash = ""  # it wasn't added
+            raise
+        if not added:
+            self._show_flash(lemma, "already in Study")
+        if not added or self._redraws == redrawn:
+            self.refresh_known()
+
+    def _show_flash(self, lemma: str, message: str) -> None:
         self._flash = f'<span style="color:{theme.RUBY};">★ {message}</span>'
         self._flash_lemma = lemma
         self._flash_until = time.monotonic() + FLASH_SECONDS
-        self.refresh_known()
 
     def known_hotkey(self) -> None:
         """Ctrl+Alt+K: mark, or unmark if already known. A key bounce must not undo it."""
@@ -511,6 +527,7 @@ class HoverSession(QObject):
         Alt, a scan landing, the cursor a pixel off the text), which left the
         card unchanged and made Ctrl+Alt+K look like it did nothing.
         """
+        self._redraws += 1
         self._annotated.clear()
         last = self._last_shown
         if last is None or self._frame is None or not (self.card.isVisible() or self._recently_hovered()):

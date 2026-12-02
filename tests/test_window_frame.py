@@ -111,3 +111,7 @@ def test_no_activate_can_be_turned_on_and_off(make_window):
     assert ctypes.windll.user32.GetWindowLongW(handle, -20) & 0x08000000
     window_frame.set_no_activate(handle, False)
     assert not ctypes.windll.user32.GetWindowLongW(handle, -20) & 0x08000000
+
+
+def test_title(make_window):
+    assert window_frame.title(make_window()) == "KanjiLens test game"

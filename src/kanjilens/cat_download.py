@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import shutil
 import threading
 import urllib.request
@@ -23,6 +24,7 @@ log = logging.getLogger(__name__)
 BASE_URL = "https://github.com/mizuiroame/kanji-lens/releases/download/cat-translate-1/"
 DISK_MARGIN = 500 * 1024 * 1024
 MODEL_FILE = "model.bin"
+ASSEMBLED = "assembled"
 
 Progress = Callable[[int, int], None]  # bytes done, bytes in all
 
@@ -111,14 +113,21 @@ def download_lock():
 def install(model: CatModel, progress: Progress = lambda done, total: None,
             cancel: threading.Event | None = None) -> None:
     if is_installed(model):
+        if _staging(model).exists():  # its parts, left by a cut just after installing it
+            shutil.rmtree(_staging(model), ignore_errors=True)
         return
     with download_lock():
         _install(model, progress, cancel or threading.Event())
 
 
+def _staging(model: RemoteModel) -> Path:
+    return model_dir(model).with_name(model_dir(model).name + ".part")
+
+
 def _install(model: CatModel, progress: Progress, cancel: threading.Event) -> None:
-    staging = model_dir(model).with_name(model_dir(model).name + ".part")
+    staging = _staging(model)
     staging.mkdir(exist_ok=True)
+    shutil.rmtree(staging / ASSEMBLED, ignore_errors=True)  # half done by an earlier try: it takes space
     _check_space(model, staging)
     done = 0
     for remote in model.files:
@@ -126,17 +135,21 @@ def _install(model: CatModel, progress: Progress, cancel: threading.Event) -> No
         fetch(model.base_url + remote.asset, staging / remote.asset, remote,
                lambda got: progress(start + got, model.size), cancel)
         done += remote.size
-    _assemble(model, staging)
+    assembled = _assemble(model, staging)
     shutil.rmtree(model_dir(model), ignore_errors=True)
-    staging.rename(model_dir(model))
+    assembled.rename(model_dir(model))
+    shutil.rmtree(staging, ignore_errors=True)
     log.info("%s installed", model.title)
 
 
 def _check_space(model: CatModel, staging: Path) -> None:
-    have = sum(f.stat().st_size for f in staging.iterdir())
-    # The last part is copied onto the first one when there are several.
-    models = [f.size for f in model.files if f.target == MODEL_FILE]
-    need = model.size - have + sum(models[1:]) + DISK_MARGIN
+    have = sum(f.stat().st_size for f in staging.iterdir() if f.is_file())
+    # A file in several parts is joined into a copy; the parts go only once it is whole.
+    single = [r for r in model.files if sum(f.target == r.target for f in model.files) == 1]
+    copied = sum(r.size for r in model.files if r not in single)
+    if not _can_link(staging):
+        copied += sum(r.size for r in single)  # no hard links on this disk: those are copied too
+    need = model.size - have + copied + DISK_MARGIN
     free = shutil.disk_usage(staging).free
     if free < need:
         raise OSError(f"Not enough disk space: {need / 1e9:.1f} GB needed, {free / 1e9:.1f} GB free")
@@ -189,17 +202,43 @@ def _download(url: str, dest: Path, remote: RemoteFile, have: int, digest, progr
     return digest
 
 
-def _assemble(model: CatModel, staging: Path) -> None:
-    """Give the files their final names, joining the parts of the model."""
+def _assemble(model: CatModel, staging: Path) -> Path:
+    """The model's files under their names, in a folder of their own. The downloaded parts are not touched,
+    so if this is cut short it is simply done again next time, without downloading anything."""
+    assembled = staging / ASSEMBLED
+    shutil.rmtree(assembled, ignore_errors=True)
+    assembled.mkdir()
     parts: dict[str, list[RemoteFile]] = {}
     for remote in model.files:
         parts.setdefault(remote.target, []).append(remote)
     for target, remotes in parts.items():
-        first, *rest = (staging / r.asset for r in remotes)
-        for part in rest:
-            # If this is cut short the first part ends up too big, and is downloaded again.
-            with open(first, "ab") as out, open(part, "rb") as source:
-                shutil.copyfileobj(source, out, 1 << 20)
-        for part in rest:
-            part.unlink()
-        first.replace(staging / target)
+        if len(remotes) == 1:
+            _link_or_copy(staging / remotes[0].asset, assembled / target)
+            continue
+        joining = assembled / (target + ".joining")
+        with open(joining, "wb") as out:
+            for remote in remotes:
+                with open(staging / remote.asset, "rb") as source:
+                    shutil.copyfileobj(source, out, 1 << 20)
+        joining.replace(assembled / target)
+    return assembled
+
+
+def _can_link(folder: Path) -> bool:
+    probe, link = folder / ".link-probe", folder / ".link-probe-2"
+    try:
+        probe.write_bytes(b"")
+        os.link(probe, link)
+        return True
+    except OSError:
+        return False
+    finally:
+        link.unlink(missing_ok=True)
+        probe.unlink(missing_ok=True)
+
+
+def _link_or_copy(source: Path, dest: Path) -> None:
+    try:
+        os.link(source, dest)  # instant, and no more disk space
+    except OSError:
+        shutil.copyfile(source, dest)

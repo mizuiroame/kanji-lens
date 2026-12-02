@@ -69,8 +69,24 @@ def test_hotkey_saves_the_word_with_its_sentence_translation_and_picture(window,
     assert Image.open(io.BytesIO(window.ctx.study.image("行く"))).format == "JPEG"
     assert "added to Study" in window.hover.card.header.text()
     assert tab_title(window) == "Study (1)"
+    window.hover._last_study = ("行く", 0.0)  # pressed again a while later
     window.hover.study_hovered()
     assert "already in Study" in window.hover.card.header.text()
+
+
+def test_a_key_bounce_counts_once(window, monkeypatch):  # noqa: F811
+    hover_word(window, monkeypatch, "行")
+    window.hover.study_hovered()
+    window.hover.study_hovered()  # the same press, bounced
+    assert "added to Study" in window.hover.card.header.text()
+
+
+def test_studying_a_known_word_redraws_the_card_once(window, monkeypatch):  # noqa: F811
+    window.ctx.known.add_word("行く")
+    hover_word(window, monkeypatch, "行")
+    before = window.hover._redraws
+    window.hover.study_hovered()
+    assert window.hover._redraws == before + 1 and "added to Study" in window.hover.card.header.text()
 
 
 def test_hotkey_without_a_word_does_nothing(window):  # noqa: F811

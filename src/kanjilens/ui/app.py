@@ -116,6 +116,7 @@ def run(initial_command: str | None = None) -> int:
 
     window.place_on_screen()
     window.show()
+    _restore_arranged_game()
     window.hover.preload()
     if initial_command:
         _dispatch(window, initial_command)
@@ -123,6 +124,14 @@ def run(initial_command: str | None = None) -> int:
 
 
 SHUTDOWN_WAIT_MS = 5000
+
+
+def _restore_arranged_game() -> None:
+    """A game KanjiLens arranged the screen for, and that it didn't give back because it was closed by force."""
+    from .. import arranged
+    from .panel_dock import Win32Game
+
+    arranged.restore_left_over(Win32Game)
 
 
 def _shutdown(window: MainWindow) -> None:

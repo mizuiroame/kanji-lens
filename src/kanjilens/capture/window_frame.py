@@ -47,6 +47,8 @@ def _api():
         ("IsZoomed", wintypes.BOOL, (hwnd,)),
         ("GetWindowRect", wintypes.BOOL, (hwnd, rect_p)),
         ("GetWindowLongW", wintypes.LONG, (hwnd, ctypes.c_int)),
+        ("GetWindowTextLengthW", ctypes.c_int, (hwnd,)),
+        ("GetWindowTextW", ctypes.c_int, (hwnd, wintypes.LPWSTR, ctypes.c_int)),
         ("SetWindowLongW", wintypes.LONG, (hwnd, ctypes.c_int, wintypes.LONG)),
         ("GetForegroundWindow", hwnd, ()),
         ("MonitorFromWindow", wintypes.HMONITOR, (hwnd, wintypes.DWORD)),
@@ -132,6 +134,16 @@ def state(handle: int, seen: Rect | None = None) -> str:
     if style & _WS_CAPTION != _WS_CAPTION and (seen or frame(handle)) == _monitor(handle):
         return FULLSCREEN  # borderless, the size of the screen
     return NORMAL
+
+
+def title(handle: int) -> str:
+    if sys.platform != "win32":
+        return ""
+    ctypes, _, user32, *_ = _api()
+    length = user32.GetWindowTextLengthW(handle)
+    buffer = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(handle, buffer, length + 1)
+    return buffer.value
 
 
 def resizable(handle: int) -> bool:

@@ -258,3 +258,21 @@ def test_everything_survives_a_restart(tmp_path, clock):
 ])
 def test_intervals_for_people(delta, text):
     assert short_interval(delta) == text
+
+
+def test_removing_a_word_started_today_does_not_give_its_place_back(store, clock):
+    for lemma in ("猫", "犬", "鳥"):
+        store.add(lemma)
+    store.review(store.next_card(new_per_day=2).lemma, Rating.Good)
+    store.remove("猫")
+    assert store.counts(new_per_day=2).new == 1  # 猫 still counts for today: only one more new word
+    clock.forward(days=1)
+    assert store.counts(new_per_day=2).new == 2
+
+
+def test_a_marked_word_that_is_also_known_comes_after_the_other_marked_ones(store):
+    store.add("猫")  # marked, and later marked as known too
+    store.add("犬")
+    store.add("鳥")
+    order = [c.lemma for c in store._new(store._active(frozenset({"猫"}), True), frozenset({"猫"}), True, 10)]
+    assert order[:3] == ["犬", "鳥", "猫"]

@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS study_reviews (
     state_before TEXT
 );
 CREATE INDEX IF NOT EXISTS study_reviews_lemma ON study_reviews(lemma, reviewed);
+-- Words removed on the day they were started: they still count for that day's new words.
+CREATE TABLE IF NOT EXISTS study_gone (first_reviewed REAL NOT NULL);
 """
 _COLUMNS = "lemma, source, sentence, start, translation, state"
 
@@ -202,7 +204,12 @@ class StudyStore:
     def remove(self, lemma: str) -> bool:
         """Forget the card; True if the word was a known one before it was marked to learn."""
         row = self._conn.execute("SELECT was_known FROM study_cards WHERE lemma = ?", (lemma,)).fetchone()
+        first = self._conn.execute("SELECT MIN(reviewed) FROM study_reviews WHERE lemma = ?", (lemma,)).fetchone()[0]
+        today = day_start(self._clock()).timestamp()
         with self._conn:
+            self._conn.execute("DELETE FROM study_gone WHERE first_reviewed < ?", (today,))
+            if first is not None and first >= today:
+                self._conn.execute("INSERT INTO study_gone(first_reviewed) VALUES (?)", (first,))
             self._conn.execute("DELETE FROM study_cards WHERE lemma = ?", (lemma,))
             self._conn.execute("DELETE FROM study_reviews WHERE lemma = ?", (lemma,))
         return bool(row and row[0])
@@ -232,11 +239,12 @@ class StudyStore:
     def _introduced_today(self) -> int:
         since = day_start(self._clock()).timestamp()
         sql = "SELECT COUNT(*) FROM (SELECT MIN(reviewed) AS first FROM study_reviews GROUP BY lemma) WHERE first >= ?"
-        return self._conn.execute(sql, (since,)).fetchone()[0]
+        gone = "SELECT COUNT(*) FROM study_gone WHERE first_reviewed >= ?"
+        return self._conn.execute(sql, (since,)).fetchone()[0] + self._conn.execute(gone, (since,)).fetchone()[0]
 
     def _new(self, active: list[StudyCard], known: frozenset[str], include_known: bool, new_per_day: int) -> list[StudyCard]:
         room = max(0, new_per_day - self._introduced_today())
-        waiting = [c for c in active if not c.reviewed]
+        waiting = sorted((c for c in active if not c.reviewed), key=lambda c: c.lemma in known)  # known ones last
         if include_known:
             stored = {c.lemma for c in active}
             waiting += [self.unseen(w) for w in sorted(known - stored)[:room]]

@@ -391,3 +391,39 @@ def test_installing_it_from_the_command_line(server, monkeypatch, capsys):
     server.cut = None
     assert cli._install_cat() == 0
     assert cat_download.installed() is TINY and "installed" in capsys.readouterr().out
+
+
+def test_joining_cut_short_downloads_nothing_again(server, monkeypatch):
+    real_copy = cat_download.shutil.copyfileobj
+    calls = []
+
+    def cut(source, out, length=0):
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt  # the program closed while joining
+        return real_copy(source, out, length)
+
+    monkeypatch.setattr(cat_download.shutil, "copyfileobj", cut)
+    with pytest.raises(KeyboardInterrupt):
+        cat_download.install(TINY)
+    asked = len(server.requests)
+    monkeypatch.setattr(cat_download.shutil, "copyfileobj", real_copy)
+    cat_download.install(TINY)
+    assert len(server.requests) == asked  # the parts were still whole
+    assert (cat_download.model_dir(TINY) / "model.bin").read_bytes() == FILES["part0"] + FILES["part1"]
+
+
+def test_parts_left_by_a_cut_after_installing_are_cleaned(server):
+    cat_download.install(TINY)
+    leftover = cat_download.models_dir() / "cat-translate-tiny.part"
+    leftover.mkdir()
+    (leftover / "part0").write_bytes(b"old")
+    cat_download.install(TINY)
+    assert not leftover.exists()
+
+
+def test_without_hard_links_the_copies_are_counted(server, monkeypatch):
+    monkeypatch.setattr(cat_download, "_can_link", lambda folder: False)
+    monkeypatch.setattr(cat_download, "os", SimpleNamespace(link=lambda a, b: (_ for _ in ()).throw(OSError("FAT"))))
+    cat_download.install(TINY)
+    assert (cat_download.model_dir(TINY) / "model.bin").read_bytes() == FILES["part0"] + FILES["part1"]
