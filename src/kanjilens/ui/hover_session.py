@@ -40,20 +40,16 @@ CAPTURE_EXCLUSION = sys.platform == "win32"
 SCAN_INTERVAL_MS = 500
 CURSOR_INTERVAL_MS = 50
 HIDE_GRACE_MS = 350
-TRANSLATION_CACHE = 2000  # more than the sentences of any text pasted in the reader
 FLASH_SECONDS = 1.8
 RECENT_HOVER_SECONDS = 3.0
 BOUNCE_SECONDS = 0.4  # two presses on one word closer than this are one press
 FOOTER_HINT = "Ctrl+Alt+S study · Ctrl+Alt+K known / not known · Ctrl+Alt+U furigana back · Ctrl+Alt+H hover off"
-NO_TRANSLATION = "(no translation)"
-TRANSLATING = "translating…"
 LOADING_MODEL = "Loading the text reader…"
 READING_SCREEN = "Reading the screen…"
 NO_TEXT_YET = "No Japanese text found yet — it will be read when it appears"
 SCANS_WITHOUT_TEXT = 8  # after this many finished scans (~4 s), stop saying "reading"
 LOADING_NOTICE_MS = 3500  # how long the last message stays
 MAX_NOTICE_CHARS = 90
-TRANSLATION_NOT_INSTALLED = "Offline translation not installed — run: kanjilens setup --translation"
 
 
 SNAPSHOT_PX = 1280  # long side of the picture kept with a word to study
@@ -92,6 +88,9 @@ class HoverSession(QObject):
         super().__init__(window)
         self.window = window
         self.detector = detector or TextDetector()
+        self.translations = window.translations
+        self.translations.translated.connect(self._on_translated)
+        self.translations.failed.connect(self._show_translation)
         self.tracker = SceneTracker(self.detector, window.ctx.ocr.read_line, read_lines=window.ctx.ocr.read_lines)
         self.target: Target | None = None
         self.card = HoverCard()
@@ -109,9 +108,6 @@ class HoverSession(QObject):
         self._failed: _Hovered | None = None  # word whose card couldn't be drawn: don't retry every tick
         self._hovered_lemma: str | None = None
         self._annotated: dict[str, list[AnnotatedWord]] = {}
-        self._translations: dict[str, str] = {}
-        self._pending_translations: set[str] = set()
-        self._current_sentence = ""
         self._flash = ""
         self._flash_lemma = ""
         self._flash_until = 0.0
@@ -119,8 +115,6 @@ class HoverSession(QObject):
         self._last_shown = None
         self._shown_image: Image.Image | None = None  # the game when the card came up
         self._last_press: tuple[str | None, float] = (None, 0.0)
-        self._translation_missing = False
-        self._translator = 0  # changes when another one is installed
         self._scan = QTimer(self, interval=SCAN_INTERVAL_MS, timeout=self.scan)
         self._cursor = QTimer(self, interval=CURSOR_INTERVAL_MS, timeout=self.track_cursor)
         self._hide_notice = QTimer(self, singleShot=True, interval=LOADING_NOTICE_MS, timeout=self.loading.hide)
@@ -404,75 +398,16 @@ class HoverSession(QObject):
     # --- translation & known words ---------------------------------------------------
     def _translation_text(self, sentence: str) -> str:
         """Cached translation, or a status line while one is computed in the background."""
-        self._current_sentence = sentence
-        if sentence in self._translations:
-            return self._translations[sentence]
-        if self._translation_missing:
-            return TRANSLATION_NOT_INSTALLED
-        self.request_translation(sentence)
-        return TRANSLATING
+        self.translations.current = sentence
+        return self.translations.text(sentence)
 
-    def forget_translations(self) -> None:
-        """There is a new translator."""
-        self._translator += 1
-        self._translations.clear()
-        self._pending_translations.clear()
-        self._translation_missing = False
+    def _on_translated(self, sentence: str, _text: str) -> None:
+        self._show_translation(sentence, self.translations.text(sentence))
 
-    def translation_state(self, sentence: str) -> tuple[str | None, str]:
-        """(translation, or None if there is none yet; what to say meanwhile)."""
-        if sentence in self._translations:
-            return self._translations[sentence], ""
-        if sentence in self._pending_translations:
-            return None, TRANSLATING
-        return None, TRANSLATION_NOT_INSTALLED if self._translation_missing else ""
-
-    def request_translation(self, sentence: str) -> None:
-        """Compute it in the background, unless that is done, under way or impossible."""
-        if self._translation_missing or sentence in self._translations or sentence in self._pending_translations:
-            return
-        self._pending_translations.add(sentence)
-        translator = self._translator
-        spelled_out = self.window.ctx.reader.names_spelled_out(sentence)
-        self.window.background.run(
-            lambda: translate.translate(sentence, spelled_out),
-            lambda text: self._on_translation(sentence, text, translator),
-            lambda message: self._on_translation_error(sentence, message, translator),
-        )
-
-    def _is_outdated(self, sentence: str, translator: int) -> bool:
-        """The answer is from the translator there was before (or from before a name was marked)."""
-        if translator == self._translator:
-            return False
-        if self._current_sentence == sentence:
-            self.request_translation(sentence)
-        return True
-
-    def _on_translation(self, sentence: str, text: str, translator: int) -> None:
-        if self._is_outdated(sentence, translator):
-            return
-        self._pending_translations.discard(sentence)
-        self._translations[sentence] = text or NO_TRANSLATION
-        self.window.on_translated(sentence, text)
-        if len(self._translations) > TRANSLATION_CACHE:
-            self._translations.pop(next(iter(self._translations)))
+    def _show_translation(self, sentence: str, text: str) -> None:
         # Only touch the card if it still shows this sentence (the mouse may have moved on).
-        if self._current_sentence == sentence and self.card.isVisible():
-            self.card.set_translation(self._translations[sentence])
-
-    def _on_translation_error(self, sentence: str, message: str, translator: int) -> None:
-        if self._is_outdated(sentence, translator):
-            return
-        self._pending_translations.discard(sentence)
-        log.info("translation failed: %s", message)
-        if any(hint in message for hint in ("not installed", "model missing")):
-            self._translation_missing = True  # permanent: stop asking
-            text = TRANSLATION_NOT_INSTALLED
-        else:
-            text = "(translation failed — hover again to retry)"  # transient: not cached
-        if self._current_sentence == sentence and self.card.isVisible():
+        if self.translations.current == sentence and self.card.isVisible():
             self.card.set_translation(text)
-        self.window.on_translation_failed(sentence, text)
 
     def _banner(self, lemma: str) -> str:
         """Big confirmation at the top of the card — only on the word it is about."""
@@ -504,11 +439,6 @@ class HoverSession(QObject):
         else:
             self.refresh_known()  # just (re)show the confirmation, nothing else moves
 
-    def translation(self, sentence: str) -> str:
-        """What is already known of it; empty if nothing."""
-        text = self._translations.get(sentence, "")
-        return "" if text == NO_TRANSLATION else text
-
     def picture(self, text: str) -> bytes | None:
         """The game as it was last read, if that text is on it."""
         frame = self._frame
@@ -525,7 +455,7 @@ class HoverSession(QObject):
         s0, s1 = sentence_span(paragraph.text, start)
         sentence = paragraph.text[s0:s1]
         picture = snapshot(self._shown_image) if self._shown_image is not None else None
-        added = self.window.start_studying(lemma, Context(sentence, start - s0, self.translation(sentence), picture))
+        added = self.window.start_studying(lemma, Context(sentence, start - s0, self.translations.translation(sentence), picture))
         message = "added to Study" if added else "already in Study"
         self._flash = f'<span style="color:{theme.RUBY};">★ {message}</span>'
         self._flash_lemma = lemma

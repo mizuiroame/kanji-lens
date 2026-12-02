@@ -8,7 +8,7 @@ from kanjilens.annotate import to_bracket_text
 from kanjilens.names import MAX_NAME_CHARS, NameStore, candidates, to_reading
 from kanjilens.reader import Reader
 from kanjilens.text.tokenizer import Token
-from kanjilens.ui import main_window, word_menu
+from kanjilens.ui import learning, word_menu
 from kanjilens.ui.name_dialog import NOT_IN_TEXT, NameDialog
 
 from .test_hover import TEXT, FakeTarget, point_at, qapp, settle, window  # noqa: F401 (fixtures)
@@ -135,7 +135,7 @@ def test_dialog_checks_what_is_typed(qapp):  # noqa: F811
 
 # --- in the window ----------------------------------------------------------
 def labels(window, index):  # noqa: F811
-    return [a.text() for a in word_menu.build(window, index).actions()]
+    return [a.text() for a in word_menu.build(window, index, window).actions()]
 
 
 def answer(monkeypatch, name, reading, accept=True):
@@ -145,11 +145,11 @@ def answer(monkeypatch, name, reading, accept=True):
             self.reading_edit.setText(reading)
             return self.DialogCode.Accepted if accept else self.DialogCode.Rejected
 
-    monkeypatch.setattr(main_window, "NameDialog", Answered)
+    monkeypatch.setattr(learning, "NameDialog", Answered)
 
 
 def choose(window, index, start):  # noqa: F811
-    next(a for a in word_menu.build(window, index).actions() if a.text().startswith(start)).trigger()
+    next(a for a in word_menu.build(window, index, window).actions() if a.text().startswith(start)).trigger()
 
 
 def test_marking_and_forgetting_from_the_menu(window, jobs, monkeypatch):  # noqa: F811
@@ -174,9 +174,9 @@ def test_cancelling_changes_nothing(window, monkeypatch):  # noqa: F811
 
 
 def test_menu_only_for_words(window):  # noqa: F811
-    assert word_menu.build(window, 0) is None
+    assert word_menu.build(window, 0, window) is None
     window.show_text(TEXT)
-    assert word_menu.build(window, 1) is None and word_menu.build(window, 99) is None
+    assert word_menu.build(window, 1, window) is None and word_menu.build(window, 99, window) is None
 
 
 def test_selected_word_stays_selected_when_a_name_joins_others(window, monkeypatch):  # noqa: F811
@@ -199,7 +199,7 @@ def test_card_over_the_game_shows_the_new_name(window, monkeypatch):  # noqa: F8
 
 def test_menu_is_about_the_word_it_was_opened_on(window, monkeypatch):  # noqa: F811
     window.show_text(TEXT)
-    menu = word_menu.build(window, 0)
+    menu = word_menu.build(window, 0, window)
     window.show_text("映画を見た。")  # the mouse moved over the game
     answer(monkeypatch, "日本", "hinomoto")
     for action in menu.actions():

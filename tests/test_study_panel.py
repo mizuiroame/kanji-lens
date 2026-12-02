@@ -138,7 +138,7 @@ def test_failed_translation_is_not_saved(window, monkeypatch):  # noqa: F811
     monkeypatch.setattr(window.background, "run", lambda *job: jobs.append(job))
     window.start_studying("行く", Context(TEXT, TEXT.index("行")))
     jobs[0][1]("")
-    assert window.ctx.study.card("行く").translation == "" == window.hover.translation(TEXT)
+    assert window.ctx.study.card("行く").translation == "" == window.translations.translation(TEXT)
 
 
 def test_marking_again_brings_the_missing_translation(window):  # noqa: F811
@@ -253,7 +253,7 @@ def test_marking_another_word_does_not_take_away_the_one_being_answered(window, 
 def test_marking_the_card_on_screen_as_known_puts_it_away(window, panel):
     window.start_studying("行く", Context())
     panel.reveal()
-    window._know_word("行く")
+    window.learning.know_word("行く")
     assert "いく" not in panel.view.toPlainText()
 
 

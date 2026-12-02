@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import logging
-import sqlite3
-from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PIL import Image
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -31,8 +28,6 @@ from PySide6.QtWidgets import (
 
 from .. import config, ocr, translate
 from ..capture import screen
-from ..capture.steam import screenshot_dirs
-from ..capture.watcher import ScreenshotWatcher
 from ..annotate import word_at, word_spans
 from ..config import Region, Settings
 from ..known import KnownStore
@@ -41,25 +36,25 @@ from ..study import Context, StudyStore
 from ..scene.layout import sentence_span, sentences
 from ..text.chars import is_japanese
 from . import detail_html, theme, word_menu
+from .capture_flow import CaptureFlow
 from .cat_installer import CatInstaller
-from .image_canvas import ImageCanvas, crop
-from .hover_session import TRANSLATING, HoverSession
+from .image_canvas import ImageCanvas
+from .hover_session import HoverSession
+from .learning import LearningActions
+from .translations import TRANSLATING, TranslationService, text_translation
 from .known_panel import KnownPanel
 from .live_session import LiveSession
-from .name_dialog import NameDialog
 from .targets import RegionTarget, Target, WindowTarget
 from .window_picker import AREA_CHOICE, WindowPicker
-from .region_overlay import RegionOverlay
 from .ruby_view import RubyView
 from .study_panel import StudyPanel
 from .text_log import TextLog
-from .text_size import DEFAULT_PERCENT, SizeButtons, TitledBlock, WheelZoom, bounded, next_percent, scaled_html
+from .text_blocks import TextBlocks
+from .text_size import SizeButtons, TitledBlock, scaled_html
 from .workers import Background
 
 log = logging.getLogger(__name__)
 
-WATCH_INTERVAL_MS = 1000
-HIDE_BEFORE_CAPTURE_MS = 250
 DEFAULT_SIZE = (1280, 900)  # wide enough for the whole toolbar
 LEFT_SIZES = [300, 420, 180]  # log or screenshot, reader, source text
 SCREEN_MARGIN = 8
@@ -69,6 +64,7 @@ READER_HINT = "Capture the screen or paste Japanese text to start"
 GAME_READER_HINT = "The text under the mouse appears here: click a word for its meaning"
 LOG_TITLE, PICTURE_TITLE = "Read from the game", "Screenshot"
 BLOCKS = ("log", "reader", "source", "word", "sentence", "known", "study", "card")  # keys of Settings.text_percent
+MIN_READER_PT = 8
 
 
 @dataclass
@@ -93,21 +89,29 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.ctx = ctx
         self._bg = Background()
+        self.translations = TranslationService(lambda: self._bg, ctx.reader.names_spelled_out, self)
+        self.translations.translated.connect(self.on_translated)
+        self.translations.failed.connect(self.on_translation_failed)
+        self.learning = LearningActions(ctx.known, ctx.study, ctx.reader.names, self.translations, self.status, self)
+        self.translations.translated.connect(self.learning.on_translated)
+        self.learning.knownChanged.connect(self.known_changed)
+        self.learning.studyChanged.connect(self._refresh_study)
+        self.learning.namesChanged.connect(self._on_names_changed)
         self._analysis: SentenceAnalysis | None = None
-        self._overlay: RegionOverlay | None = None
-        self._watcher: ScreenshotWatcher | None = None
         self._html = {"word": "", "sentence": ""}  # as generated, before the text size is applied
-        self._ocr_generation = 0
-        self._region_callback = None
         self.setWindowTitle("KanjiLens")
         self.resize(*DEFAULT_SIZE)
+        self.text_blocks = TextBlocks(lambda: self.ctx.settings, lambda percents: self.update_settings(text_percent=percents),
+                                      self.status)
+        self.capture = CaptureFlow(self)
         self._build_ui()
         self._apply_settings()
         self.hotkeyPressed.connect(self.start_capture, Qt.ConnectionType.QueuedConnection)
         self.live = LiveSession(self)
         self.liveHotkeyPressed.connect(self.live.toggle, Qt.ConnectionType.QueuedConnection)
         self.hover = HoverSession(self)
-        self._apply_text_size("card")
+        self.text_blocks.register("card", lambda p, base: self.hover.card.set_text_percent(p))
+        self.text_blocks.apply("card")
         self.hover.card.set_show_ruby(ctx.settings.show_furigana)
         self.hover.card.set_show_jlpt(ctx.settings.show_jlpt_colors)
         self.hover.stateChanged.connect(self._on_hover_state)
@@ -117,8 +121,7 @@ class MainWindow(QMainWindow):
         self.knownHotkeyPressed.connect(self.hover.known_hotkey, Qt.ConnectionType.QueuedConnection)
         self.unknownHotkeyPressed.connect(lambda: self.hover.mark_hovered(False), Qt.ConnectionType.QueuedConnection)
         self.studyHotkeyPressed.connect(self.hover.study_hovered, Qt.ConnectionType.QueuedConnection)
-        self._watch_timer = QTimer(self, interval=WATCH_INTERVAL_MS, timeout=self._poll_screenshots)
-        self._set_watching(ctx.settings.watch_screenshots)
+        self.capture.set_watching(ctx.settings.watch_screenshots)
         if not ctx.reader.has_dictionary:
             self.status("Dictionary not installed — run `kanjilens setup` for definitions and JLPT levels.")
 
@@ -150,8 +153,8 @@ class MainWindow(QMainWindow):
         self._action(bar, "Open image", self.open_image, "Ctrl+O")
         self._action(bar, "Paste", self.paste, "Ctrl+V", "Paste an image or Japanese text")
         bar.addSeparator()
-        self.watch_action = self._action(bar, "Watch screenshots", self._set_watching, checkable=True, tip="Load new Steam screenshots automatically (F12 / Steam+R1 on Deck)")
-        self.fixed_action = self._action(bar, "Fixed region", self._set_fixed, checkable=True, tip="Re-use the last box on every new screenshot — ideal for game text boxes")
+        self.watch_action = self._action(bar, "Watch screenshots", self.capture.set_watching, checkable=True, tip="Load new Steam screenshots automatically (F12 / Steam+R1 on Deck)")
+        self.fixed_action = self._action(bar, "Fixed region", self.capture.set_fixed, checkable=True, tip="Re-use the last box on every new screenshot — ideal for game text boxes")
         bar.addSeparator()
         self.ruby_action = self._action(bar, "Furigana", self._toggle_ruby, "F", checkable=True)
         self.jlpt_action = self._action(bar, "JLPT colors", self._toggle_jlpt, "J", checkable=True)
@@ -177,9 +180,9 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+Return"), self.source, activated=lambda: self.analyze(self.source.toPlainText()))
 
         left = QSplitter(Qt.Orientation.Vertical)
-        self.top_block = TitledBlock(PICTURE_TITLE, self.top, self._stepper("log"))
-        self.reader_block = TitledBlock("Reader", self.reader_scroll, self._stepper("reader"))
-        self.source_block = TitledBlock("Text (editable)", self.source, self._stepper("source"))
+        self.top_block = TitledBlock(PICTURE_TITLE, self.top, self.text_blocks.stepper("log"))
+        self.reader_block = TitledBlock("Reader", self.reader_scroll, self.text_blocks.stepper("reader"))
+        self.source_block = TitledBlock("Text (editable)", self.source, self.text_blocks.stepper("source"))
         for block in (self.top_block, self.reader_block, self.source_block):
             left.addWidget(block)
         self.top.currentChanged.connect(lambda _: self._update_top_title())
@@ -209,16 +212,16 @@ class MainWindow(QMainWindow):
         self.study_panel = StudyPanel(self.ctx.study, self.ctx.known, self.ctx.reader, s.study_include_known, s.study_new_per_day)
         self.study_panel.changed.connect(self._update_study_count)
         self.study_panel.optionsChanged.connect(lambda known, new: self.update_settings(study_include_known=known, study_new_per_day=new))
-        self.study_panel.knowRequested.connect(self._know_word)
+        self.study_panel.knowRequested.connect(self.learning.know_word)
         self.study_panel.removeRequested.connect(self.stop_studying)
         self.tabs.addTab(self.study_panel, "Study")
         self.tabs.currentChanged.connect(self._on_tab)
         self._update_study_count()
         self._tab_blocks = ("word", "sentence", "known", "study")
         self.tabs.setCornerWidget(SizeButtons("this tab", lambda d: self._step_text(self._tab_blocks[self.tabs.currentIndex()], d)))
-        self._watch_wheel()
+        self._register_text_blocks()
         for keys, direction in (("Ctrl+-", -1), ("Ctrl+=", +1), ("Ctrl++", +1)):
-            QShortcut(QKeySequence(keys), self, activated=lambda d=direction: self._step_text(self._current_block(), d))
+            QShortcut(QKeySequence(keys), self, activated=lambda d=direction: self.text_blocks.step(self.text_blocks.current(self.focusWidget()), d))
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_known)
         legend = QLabel("  ".join(f'<span style="color:{c}">●</span> N{n}' for n, c in sorted(detail_html.theme.JLPT_COLORS.items(), reverse=True))
                         + f'  <span style="color:{detail_html.theme.UNLEVELED}">●</span> not in the JLPT lists')
@@ -230,7 +233,7 @@ class MainWindow(QMainWindow):
         right_layout.addWidget(self.tabs, 1)
         bottom = QHBoxLayout()
         bottom.addWidget(legend, 1)
-        self.card_buttons = SizeButtons("the card over the game", self._stepper("card"), title="Hover card")
+        self.card_buttons = SizeButtons("the card over the game", self.text_blocks.stepper("card"), title="Hover card")
         bottom.addWidget(self.card_buttons)
         right_layout.addLayout(bottom)
 
@@ -254,8 +257,7 @@ class MainWindow(QMainWindow):
 
     def _apply_settings(self) -> None:
         s = self.ctx.settings
-        for block in BLOCKS[:-1]:  # the card is created with hover mode
-            self._apply_text_size(block)
+        self.text_blocks.apply_all()  # the card's comes with hover mode
         for action, value in ((self.ruby_action, s.show_furigana), (self.jlpt_action, s.show_jlpt_colors),
                               (self.watch_action, s.watch_screenshots), (self.fixed_action, s.use_fixed_region),
                               (self.top_action, s.always_on_top)):
@@ -346,157 +348,26 @@ class MainWindow(QMainWindow):
         self.top.setCurrentWidget(self.canvas)
 
     def select_screen_region(self, callback) -> None:
-        """Freeze the screen and let the user drag a box.
-
-        ``callback(image, region, screen)`` receives it; None means "OCR it once".
-        """
-        self._region_callback = callback
-        self.hide()
-        QTimer.singleShot(HIDE_BEFORE_CAPTURE_MS, self._grab_and_select)
-
-    def _grab_and_select(self) -> None:
-        target = self.screen() or QGuiApplication.primaryScreen()
-        if screen.is_wayland():
-            # External tools can take seconds (or hang); keep the UI responsive.
-            self._bg.run(screen.grab_with_tool, lambda image: self._show_overlay(image, target), self._capture_failed)
-            return
-        try:
-            image = screen.grab_with_qt(target)
-        except screen.CaptureError as exc:
-            self._capture_failed(str(exc))
-            return
-        self._show_overlay(image, target)
-
-    def _capture_failed(self, message: str) -> None:
-        self._restore_after_capture()
-        self.status(message)
-
-    def _show_overlay(self, image: Image.Image, target) -> None:
-        self._overlay = RegionOverlay(image, target)
-        callback = self._region_callback
-        if callback is None:
-            self._overlay.regionSelected.connect(self._on_overlay_region)
-        else:
-            self._overlay.regionSelected.connect(lambda img, region: callback(img, region, target))
-        self._overlay.destroyed.connect(self._restore_after_capture)
-        self._overlay.show_and_focus()
-
-    def _restore_after_capture(self) -> None:
-        self._overlay = None
-        self.show()
-        self.raise_()
-        self.activateWindow()
-
-    def _on_overlay_region(self, image: Image.Image, region: Region) -> None:
-        self.show_picture(image)
-        self._on_canvas_region(region)
+        self.capture.select_screen_region(callback)
 
     def open_image(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Open screenshot", str(Path.home()), "Images (*.png *.jpg *.jpeg *.webp *.bmp)")
-        if path:
-            self.load_image(Path(path))
+        self.capture.open_image()
 
     def load_image(self, path: Path) -> bool:
-        try:
-            with Image.open(path) as img:
-                image = img.copy()
-        except OSError as exc:
-            self.status(f"Could not open {path.name}: {exc}")
-            return False
-        self.show_picture(image)
-        s = self.ctx.settings
-        if s.use_fixed_region and s.fixed_region:
-            self.canvas.show_region(s.fixed_region)
-            self.run_ocr(crop(image, s.fixed_region))
-        else:
-            self.status(f"Loaded {path.name} — drag a box around the text")
-        return True
+        return self.capture.load_image(path)
 
     def paste(self) -> None:
-        clip = QGuiApplication.clipboard()
-        qimage = clip.image()
-        if not qimage.isNull():
-            from PySide6.QtCore import QBuffer, QIODevice
-            from io import BytesIO
-
-            buffer = QBuffer()
-            buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-            qimage.save(buffer, "PNG")
-            with Image.open(BytesIO(bytes(buffer.data()))) as img:
-                self.show_picture(img.copy())
-            self.status("Image pasted — drag a box around the text")
-            return
-        text = clip.text().strip()
-        if text:
-            self.source.setPlainText(text)
-            self.analyze(text)
+        self.capture.paste()
 
     def _on_canvas_region(self, region: Region) -> None:
-        image = self.canvas.image()
-        if image is None:
-            return
-        self.update_settings(fixed_region=region)  # remembered for 'Fixed region' mode
-        self.run_ocr(crop(image, region))
+        self.capture.on_canvas_region(region)
 
     def run_ocr(self, image: Image.Image, on_text=None, on_error=None) -> None:
-        """OCR in the background. Default handlers show the text in this window."""
-        self._ocr_generation += 1
-        generation = self._ocr_generation
-
-        def done(text: str) -> None:
-            if generation != self._ocr_generation:
-                # Superseded by a newer capture: drop the stale text, but still
-                # tell a custom caller the job is over (live mode waits on it).
-                if on_text is not None:
-                    on_text("")
-                return
-            (on_text or self._on_ocr_text)(text)
-
-        def failed(message: str) -> None:
-            self.status(f"OCR failed: {message}")
-            if on_error is not None:
-                on_error(message)
-
-        self.status("Reading text… (the first OCR loads the model, ~10 s)")
-        self._bg.run(lambda: self.ctx.ocr.read(image), done, failed)
+        self.capture.run_ocr(image, on_text, on_error)
 
     def show_text(self, text: str) -> None:
         self.source.setPlainText(text)
         self.analyze(text, focus=False)
-
-    def _on_ocr_text(self, text: str) -> None:
-        if not text:
-            self.status("No text found in that box — try a tighter selection")
-            return
-        self.source.setPlainText(text)
-        self.analyze(text)
-
-    # --- screenshot watching ----------------------------------------------
-    def _set_watching(self, enabled: bool) -> None:
-        if enabled:
-            folders = [Path(d) for d in self.ctx.settings.screenshot_dirs] or screenshot_dirs()
-            if not folders:
-                self.status("No Steam screenshot folder found — set one in settings.json (screenshot_dirs)")
-            self._watcher = ScreenshotWatcher(folders)
-            self._watch_timer.start()
-        else:
-            self._watch_timer.stop()
-            self._watcher = None
-        if enabled != self.ctx.settings.watch_screenshots:
-            self.update_settings(watch_screenshots=enabled)
-
-    def _poll_screenshots(self) -> None:
-        if self._watcher is None:
-            return
-        fresh = self._watcher.poll()
-        if fresh and self.load_image(fresh[-1]):
-            self.raise_()
-
-    def _set_fixed(self, enabled: bool) -> None:
-        self.update_settings(use_fixed_region=enabled)
-        self.canvas.show_region(self.ctx.settings.fixed_region if enabled else None)
-        if enabled and self.ctx.settings.fixed_region is None:
-            self.status("Drag a box once; it will be reused for every new screenshot")
 
     # --- reading -----------------------------------------------------------
     def current_analysis(self) -> SentenceAnalysis | None:
@@ -550,24 +421,9 @@ class MainWindow(QMainWindow):
 
     # --- study -----------------------------------------------------------------
     def start_studying(self, lemma: str, context: Context) -> bool:
-        """Add a word to Study (False if it already was). A word to learn is not a known word."""
-        known = self.ctx.known.is_word_known(lemma)
-        added = self.ctx.study.add(lemma, context, was_known=known)
-        if context.translation:
-            self.ctx.study.fill_translation(context.sentence, context.translation)
-        elif context.sentence:
-            self.hover.request_translation(context.sentence)  # it is added when it comes
-        self.status(f"{lemma}: {'added to Study' if added else 'already in Study'}", 3000)
-        if known:
-            self.ctx.known.remove_word(lemma)
-            self.known_changed()
-        else:
-            self._refresh_study()
-        return added
+        return self.learning.start_studying(lemma, context)
 
-    def on_translated(self, sentence: str, translation: str) -> None:
-        if self.ctx.study.fill_translation(sentence, translation):
-            self.study_panel.refresh()
+    def on_translated(self, sentence: str, _translation: str) -> None:
         self._update_translation(sentence)
 
     def on_translation_failed(self, sentence: str, message: str) -> None:
@@ -585,18 +441,11 @@ class MainWindow(QMainWindow):
         start = word_spans(text, list(self._analysis.words))[index][0]
         s0, s1 = sentence_span(text, start)
         sentence = text[s0:s1]
-        context = Context(sentence, start - s0, self.hover.translation(sentence), self.hover.picture(text))
+        context = Context(sentence, start - s0, self.translations.translation(sentence), self.hover.picture(text))
         self.start_studying(word.lemma, context)
 
     def stop_studying(self, lemma: str) -> None:
-        if self.ctx.study.remove(lemma):
-            self._know_word(lemma)  # as it was before it was marked
-        else:
-            self._refresh_study()
-
-    def _know_word(self, lemma: str) -> None:
-        self.ctx.known.add_word(lemma)
-        self.known_changed()
+        self.learning.stop_studying(lemma)
 
     def _refresh_study(self) -> None:
         self.study_panel.refresh()
@@ -646,51 +495,31 @@ class MainWindow(QMainWindow):
         if self._analysis is None:
             return
         word = self._analysis.words[index].word
-        if not word.is_content:
-            return
-        if self.ctx.known.is_word_known(word.lemma):
-            self.ctx.known.remove_word(word.lemma)
-            self.status(f"{word.lemma}: furigana on", 3000)
-        else:
-            self.ctx.known.add_word(word.lemma)
-            self.status(f"{word.lemma}: marked known", 3000)
-        self.known_changed()
+        if word.is_content:
+            self.learning.toggle_word(word.lemma)
 
     def toggle_kanji(self, kanji: str) -> None:
-        if self.ctx.known.is_kanji_known(kanji):
-            self.ctx.known.remove_kanji(kanji)
-        else:
-            self.ctx.known.add_kanji(kanji)
-        self.known_changed()
+        self.learning.toggle_kanji(kanji)
 
     def word_menu(self, index: int, pos: QPoint) -> None:
-        menu = word_menu.build(self, index)
+        menu = word_menu.build(self, index, self)
         if menu is not None:
             menu.exec(pos)
+            menu.deleteLater()
 
     # --- names -------------------------------------------------------------
     def ask_name(self, text: str, start: int) -> None:
         """The user says that the word there is a name, and how it is read."""
-        names = self.ctx.reader.names
-        dialog = NameDialog(text, self.ctx.reader.name_candidates(text, start), self)
-        if dialog.exec() == NameDialog.DialogCode.Accepted:
-            self._change_names(lambda: names.add(dialog.name, dialog.reading), f"{dialog.name}: a name, read {dialog.reading}")
+        self.learning.ask_name(text, self.ctx.reader.name_candidates(text, start), self)
 
     def forget_name(self, name: str) -> None:
-        self._change_names(lambda: self.ctx.reader.names.remove(name), f"{name}: not marked as a name")
+        self.learning.forget_name(name)
 
-    def _change_names(self, change: Callable[[], None], message: str) -> None:
-        try:
-            change()
-        except (sqlite3.Error, ValueError) as exc:
-            log.warning("names not changed: %s", exc)
-            self.status(f"Could not save the name: {exc}")
-            return
+    def _on_names_changed(self) -> None:
         self._reannotate()
-        self._translate_again()
+        self._retranslate_reader()
         self.hover.refresh_known()
         self._refresh_study()
-        self.status(message, 4000)
 
     # --- translation of the reader's text ----------------------------------
     def translate_sentence(self) -> None:
@@ -698,7 +527,7 @@ class MainWindow(QMainWindow):
         if self._analysis is None or self._analysis.translation is not None:
             return
         for sentence in sentences(self._analysis.text):
-            self.hover.request_translation(sentence)
+            self.translations.request(sentence)
         self._update_translation()
 
     def _auto_translate(self) -> None:
@@ -713,20 +542,22 @@ class MainWindow(QMainWindow):
         analysis = self._analysis
         if analysis is None or (sentence is not None and sentence not in analysis.text):
             return
-        parts = [self.hover.translation_state(s)[0] for s in sentences(analysis.text)]
-        if parts and all(part is not None for part in parts):
-            self._analysis = replace(analysis, translation=" ".join(parts))
+        translation, _ = text_translation(self.translations, analysis.text)
+        if translation is not None:
+            self._analysis = replace(analysis, translation=translation)
         self._render_sentence()
 
     def _translation_note(self) -> str:
-        notes = [self.hover.translation_state(s)[1] for s in sentences(self._analysis.text)]
-        return TRANSLATING if TRANSLATING in notes else next((n for n in notes if n), "")
+        return text_translation(self.translations, self._analysis.text)[1]
 
     def _on_translator_installed(self) -> None:
         self._bg.run(translate.reset, lambda _: self._translate_again(), self.status)  # it may wait for a translation
 
     def _translate_again(self) -> None:
-        self.hover.forget_translations()
+        self.translations.forget()
+        self._retranslate_reader()
+
+    def _retranslate_reader(self) -> None:
         if self._analysis is not None:
             self._analysis = replace(self._analysis, translation=None)
             self._render_sentence()
@@ -753,36 +584,34 @@ class MainWindow(QMainWindow):
             self.live.overlay.ruby.set_show_jlpt(enabled)
         self.update_settings(show_jlpt_colors=enabled)
 
-    def _percent(self, block: str) -> int:
-        return bounded(self.ctx.settings.text_percent.get(block, DEFAULT_PERCENT))
-
-    def _stepper(self, block: str):
-        return lambda direction: self._step_text(block, direction)
-
     def _step_text(self, block: str, direction: int) -> None:
-        percent = next_percent(self._percent(block), direction)
-        self.update_settings(text_percent={**self.ctx.settings.text_percent, block: percent})
-        self._apply_text_size(block)
-        self.status(f"Text size: {percent}%", 2000)
+        self.text_blocks.step(block, direction)
+
+    def _percent(self, block: str) -> int:
+        return self.text_blocks.percent(block)
 
     def _apply_text_size(self, block: str) -> None:
-        percent, base = self._percent(block), self.ctx.settings.font_size
-        if block == "reader":
-            self.ruby.set_font_size(max(8, round(base * percent / 100)))
-        elif block == "log":
-            self.game_log.setStyleSheet(theme.japanese_css(base, percent))
-        elif block == "source":
-            self.source.setStyleSheet(theme.japanese_css(base, percent))
-        elif block == "known":
-            self.known_panel.set_text_style(theme.japanese_css(base, percent))
-        elif block == "study":
-            self.study_panel.set_text_percent(percent)
-        elif block == "card":
-            self.hover.card.set_text_percent(percent)
-        else:
-            view = self._html_view(block)
-            view.setStyleSheet(f"font-size: {theme.BASE_PT * percent / 100:.1f}pt;")
-            self._set_html(block, self._html[block])
+        self.text_blocks.apply(block)
+
+    def _register_text_blocks(self) -> None:
+        css = theme.japanese_css
+        blocks = self.text_blocks
+        blocks.register("log", lambda p, base: self.game_log.setStyleSheet(css(base, p)), self.game_log.viewport())
+        blocks.register("reader", lambda p, base: self.ruby.set_font_size(max(MIN_READER_PT, round(base * p / 100))),
+                        self.ruby, self.reader_scroll.viewport())
+        blocks.register("source", lambda p, base: self.source.setStyleSheet(css(base, p)), self.source.viewport())
+        for block in ("word", "sentence"):
+            blocks.register(block, lambda p, base, block=block: self._apply_html_size(block, p),
+                            self._html_view(block).viewport())
+        known = [w for tab in (self.known_panel.words_tab, self.known_panel.kanji_tab)
+                 for w in (tab.list.viewport(), tab.entry, tab.filter)]
+        blocks.register("known", lambda p, base: self.known_panel.set_text_style(css(base, p)), *known)
+        blocks.register("study", lambda p, base: self.study_panel.set_text_percent(p),
+                        self.study_panel, self.study_panel.scroll.viewport(), self.study_panel.view.viewport())
+
+    def _apply_html_size(self, block: str, percent: int) -> None:
+        self._html_view(block).setStyleSheet(f"font-size: {theme.BASE_PT * percent / 100:.1f}pt;")
+        self._set_html(block, self._html[block])
 
     def _html_view(self, block: str) -> QTextBrowser:
         return self.word_view if block == "word" else self.sentence_view
@@ -790,30 +619,6 @@ class MainWindow(QMainWindow):
     def _set_html(self, block: str, html: str) -> None:
         self._html[block] = html
         self._html_view(block).setHtml(scaled_html(html, self._percent(block)))
-
-    def _block_widgets(self) -> dict[str, tuple[QWidget, ...]]:
-        known = [w for tab in (self.known_panel.words_tab, self.known_panel.kanji_tab)
-                 for w in (tab.list.viewport(), tab.entry, tab.filter)]
-        return {
-            "log": (self.game_log.viewport(),),
-            "reader": (self.ruby, self.reader_scroll.viewport()),
-            "source": (self.source.viewport(),),
-            "word": (self.word_view.viewport(),),
-            "sentence": (self.sentence_view.viewport(),),
-            "known": tuple(known),
-            "study": (self.study_panel, self.study_panel.scroll.viewport(), self.study_panel.view.viewport()),
-        }
-
-    def _watch_wheel(self) -> None:
-        for block, widgets in self._block_widgets().items():
-            WheelZoom(self._stepper(block), *widgets)
-
-    def _current_block(self) -> str:
-        """For the keyboard: the block under the mouse, or else the one being typed in."""
-        blocks = self._block_widgets().items()
-        return (next((b for b, widgets in blocks if any(w.underMouse() for w in widgets)), None)
-                or next((b for b, widgets in blocks if any(w.hasFocus() or w.parent() is self.focusWidget() for w in widgets)), None)
-                or "reader")
 
     def _update_top_title(self) -> None:
         showing_log = self.top.currentWidget() is self.game_log
@@ -827,7 +632,7 @@ class MainWindow(QMainWindow):
             self.update_settings(always_on_top=enabled)
 
     def closeEvent(self, event) -> None:  # noqa: N802
-        self._watch_timer.stop()
+        self.capture.stop()
         self.live.stop()
         self.hover.stop()
         super().closeEvent(event)

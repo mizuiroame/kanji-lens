@@ -87,7 +87,7 @@ def test_marking_a_word_as_known_keeps_the_translation(window, jobs):  # noqa: F
     open_tab(window)
     window.show_text(TEXT)
     jobs[0][0]("I want to go to Japan.")
-    window._know_word("行く")
+    window.learning.know_word("行く")
     assert "I want to go to Japan." in shown(window)
 
 

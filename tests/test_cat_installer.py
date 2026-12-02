@@ -64,7 +64,7 @@ def test_download_shows_its_progress_and_then_the_new_translator(installer, wind
         seen.append((installer.bar.value(), installer.text.text()))
 
     monkeypatch.setattr(cat_download, "install", install)
-    window.hover._translations["猫。"] = "old"
+    window.translations._done["猫。"] = "old"
     offer(installer)
     installer.download_button.click()
     assert installer.bar.isVisible() and installer.stop_button.isVisible()
@@ -74,7 +74,7 @@ def test_download_shows_its_progress_and_then_the_new_translator(installer, wind
     assert "Translating with CAT-Translate 3.3B" in installer.text.text() and not installer.start_button.isVisible()
     assert window._bg.waiting[0][0] is translate.reset
     window._bg.finish()
-    assert window.hover.translation("猫。") == ""
+    assert window.translations.translation("猫。") == ""
 
 
 def test_stopping_the_download(installer, monkeypatch):
@@ -106,11 +106,11 @@ def test_graphics_card_that_cannot_be_checked(installer, monkeypatch):
 def test_translation_under_way_when_the_new_translator_comes(window, monkeypatch):  # noqa: F811
     window._bg = Jobs()
     assert window.hover._translation_text("猫。") == "translating…"
-    window.hover.forget_translations()
+    window.translations.forget()
     window._bg.waiting[0][1]("from the old one")
-    assert window.hover.translation("猫。") == "" and len(window._bg.waiting) == 2
+    assert window.translations.translation("猫。") == "" and len(window._bg.waiting) == 2
     window._bg.waiting[1][1]("from the new one")
-    assert window.hover.translation("猫。") == "from the new one"
+    assert window.translations.translation("猫。") == "from the new one"
 
 
 def test_failed_download_can_be_tried_again(installer, monkeypatch):

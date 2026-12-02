@@ -222,7 +222,7 @@ def test_transient_failure_does_not_disable_translation(window, monkeypatch):
     jobs = _pending_jobs(window, monkeypatch)
     window.hover._translation_text("文。")
     jobs[0][2]("CUDA hiccup")
-    assert not window.hover._translation_missing
+    assert not window.translations._missing
     window.hover._translation_text("文。")
     assert len(jobs) == 2  # retried
 
