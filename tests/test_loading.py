@@ -1,5 +1,7 @@
 """The notice over the game between choosing a window and the first text, and the app icon."""
 
+import threading
+
 import pytest
 from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QApplication
@@ -103,11 +105,24 @@ def test_reader_is_not_downloaded_by_the_load_when_the_app_opens(window):  # noq
     assert window.ctx.ocr.loads == [False]
 
 
+class HeldOcr(SlowOcr):
+    """Loads only once ``release`` is set, whatever the speed of the machine."""
+
+    def __init__(self):
+        super().__init__()
+        self.release = threading.Event()
+
+    def warm_up(self, download=True):
+        assert self.release.wait(5)
+        super().warm_up(download)
+
+
 def test_hover_started_while_the_reader_loads_waits_for_that_load(window):  # noqa: F811
-    window.ctx.ocr, window.hover.detector = SlowOcr(), WarmDetector()
+    window.ctx.ocr, window.hover.detector = HeldOcr(), WarmDetector()
     window.hover.preload()
     window.hover.start(FakeTarget())  # before the preload is done
     assert _notice(window) == "Loading the text reader…"
+    window.ctx.ocr.release.set()
     _run_background(window)
     assert window.ctx.ocr.loads == [False]  # not loaded a second time
     assert _notice(window) == "Reading the screen…"

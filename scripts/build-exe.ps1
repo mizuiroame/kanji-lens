@@ -8,15 +8,16 @@ $Repo = Split-Path -Parent $PSScriptRoot
 $Dist = Join-Path $Repo "dist"
 $Py = Join-Path $Venv "Scripts\python.exe"
 $Ready = Join-Path $Venv "kanjilens-build-ready"  # written once everything is installed
+$Pins = Join-Path $PSScriptRoot "exe\constraints.txt"
 $MaxBytes = 2GB  # GitHub's limit for a release file
 
 if (-not (Test-Path $Ready)) {
     Write-Host ">> Creating the build environment in $Venv"
     python -m venv $Venv
     # The CPU build of PyTorch: the GPU one alone is over GitHub's limit.
-    & $Py -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+    & $Py -m pip install torch -c $Pins --index-url https://download.pytorch.org/whl/cpu
     if ($LASTEXITCODE -ne 0) { throw "PyTorch could not be installed." }
-    & $Py -m pip install "$Repo[ocr,translate]" pyinstaller
+    & $Py -m pip install "$Repo[ocr,translate]" pyinstaller -c $Pins
     if ($LASTEXITCODE -ne 0) { throw "The dependencies could not be installed." }
     # The recipe takes the app from src, never from an installed copy.
     & $Py -m pip uninstall -y kanjilens
