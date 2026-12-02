@@ -1,0 +1,140 @@
+"""The game panel window: the cards of the game's lines, Study, and the Translate button.
+
+Only shows and tells: PanelSession decides what happens."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import theme
+from .game_card_view import GameCardView
+
+TITLE = "KanjiLens — game"
+EMPTY = "The lines of the game appear here as cards.\nPress Translate to read what is on screen now."
+TRANSLATIONS_TAB = "Translations"
+STUDY_TAB = "Study"
+MIN_HEIGHT = 360
+GREEN = "#3f9b62"
+GREEN_HOVER = "#4cae71"
+
+
+def panel_css() -> str:
+    return f"""
+    QFrame#gameCard {{ background: {theme.INK_RAISED}; border: 1px solid {theme.INK_LINE}; border-radius: 12px; }}
+    QFrame#gameCard[flash="true"] {{ border-color: {theme.RUBY}; }}
+    QLabel#cardTranslation {{ background: transparent; font-size: 12pt; }}
+    QLabel#cardTranslation[pending="true"] {{ color: {theme.PAPER_DIM}; font-size: 10pt; }}
+    QLabel#cardNotes {{ background: transparent; color: {theme.PAPER}; font-size: 9.5pt; }}
+    QPushButton#studyWord {{ border-radius: 14px; padding: 4px 12px; }}
+    QToolButton#cardAction {{ color: {theme.PAPER_DIM}; padding: 2px 8px; font-size: 9pt; }}
+    QToolButton#cardAction:hover {{ color: {theme.PAPER}; }}
+    QPushButton#translate {{ background: {GREEN}; border: none; border-radius: 10px; color: white;
+                            font-size: 14pt; font-weight: 600; padding: 12px; }}
+    QPushButton#translate:hover {{ background: {GREEN_HOVER}; }}
+    QLabel#panelEmpty {{ color: {theme.PAPER_DIM}; }}
+    """
+
+
+class GamePanel(QWidget):
+    translateRequested = Signal()
+    followChanged = Signal(bool)
+    openMainRequested = Signal()
+    closed = Signal()
+
+    def __init__(self, study: QWidget, follow: bool, hotkey: str) -> None:
+        super().__init__(None, Qt.WindowType.Tool)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)  # the game keeps the keyboard
+        self.setWindowTitle(TITLE)
+        self.setWindowIcon(theme.app_icon())
+        self.setMinimumHeight(MIN_HEIGHT)
+        self.setStyleSheet(panel_css())
+        self.cards = QWidget()
+        self.cards_layout = QVBoxLayout(self.cards)
+        self.cards_layout.setContentsMargins(8, 8, 8, 8)
+        self.cards_layout.setSpacing(10)
+        self.cards_layout.addStretch(1)  # the cards stay at the bottom, the newest last, like a chat
+        self.empty = QLabel(EMPTY, alignment=Qt.AlignmentFlag.AlignCenter, wordWrap=True)
+        self.empty.setObjectName("panelEmpty")
+        self.cards_layout.addWidget(self.empty)
+        self.scroll = QScrollArea(widgetResizable=True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setWidget(self.cards)
+        self.scroll.verticalScrollBar().rangeChanged.connect(self._follow_bottom)
+        self._stick_to_bottom = True
+        self.scroll.verticalScrollBar().valueChanged.connect(self._on_scrolled)
+        self.study = study
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.scroll, TRANSLATIONS_TAB)
+        self.tabs.addTab(study, STUDY_TAB)
+        self.follow = QCheckBox("Follow the game", checked=follow,
+                                toolTip="A card for each new line; off: only when Translate is pressed")
+        self.follow.toggled.connect(self.followChanged)
+        self.open_main = QPushButton("Open KanjiLens", clicked=self.openMainRequested)
+        top = QHBoxLayout()
+        top.addWidget(self.follow)
+        top.addStretch(1)
+        top.addWidget(self.open_main)
+        self.translate = QPushButton(f"Translate   {hotkey_text(hotkey)}", clicked=self.translateRequested)
+        self.translate.setObjectName("translate")
+        self.translate.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.status = QLabel("Ready")
+        self.status.setObjectName("caption")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.addWidget(self.tabs, 1)
+        layout.addLayout(top)
+        layout.addWidget(self.translate)
+        layout.addWidget(self.status)
+        self._clear_status = QTimer(self, singleShot=True, timeout=lambda: self.status.setText("Ready"))
+
+    # --- cards ---------------------------------------------------------------------
+    def add_card(self, view: GameCardView) -> None:
+        self.empty.hide()
+        self.cards_layout.addWidget(view)
+
+    def remove_card(self, view: GameCardView) -> None:
+        self.cards_layout.removeWidget(view)
+        view.deleteLater()
+        self.empty.setVisible(self.cards_layout.count() <= 2)  # the stretch and the empty label
+
+    def show_card(self, view: GameCardView) -> None:
+        self.tabs.setCurrentWidget(self.scroll)
+        QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(view))
+
+    def _on_scrolled(self, value: int) -> None:
+        bar = self.scroll.verticalScrollBar()
+        self._stick_to_bottom = value >= bar.maximum() - 4  # the user scrolled back: leave them there
+
+    def _follow_bottom(self, _minimum: int, maximum: int) -> None:
+        if self._stick_to_bottom:
+            self.scroll.verticalScrollBar().setValue(maximum)
+
+    # --- status --------------------------------------------------------------------
+    def set_status(self, text: str, timeout_ms: int = 0) -> None:
+        self.status.setText(text)
+        if timeout_ms:
+            self._clear_status.start(timeout_ms)
+        else:
+            self._clear_status.stop()
+
+    def set_study_count(self, total: int) -> None:
+        self.tabs.setTabText(self.tabs.indexOf(self.study), f"{STUDY_TAB} ({total})" if total else STUDY_TAB)
+
+    def closeEvent(self, event) -> None:
+        super().closeEvent(event)
+        self.closed.emit()
+
+
+def hotkey_text(hotkey: str) -> str:
+    """<ctrl>+<alt>+t -> Ctrl+Alt+T"""
+    return "+".join(part.strip("<>").capitalize() if len(part) > 1 else part.upper() for part in hotkey.split("+"))

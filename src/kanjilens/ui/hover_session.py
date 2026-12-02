@@ -83,6 +83,7 @@ class HoverSession(QObject):
     stateChanged = Signal(bool)
     textRead = Signal(tuple)  # every paragraph on screen, when the text changes
     wordShown = Signal(str, int)  # paragraph text, index of the word under the mouse
+    scanned = Signal(tuple)  # after every finished scan: the paragraphs on screen, changed or not
 
     def __init__(self, window: "MainWindow", detector: TextDetector | None = None) -> None:
         super().__init__(window)
@@ -104,6 +105,7 @@ class HoverSession(QObject):
         self._session = 0  # results of an earlier start() are ignored
         self._frame: _Frame | None = None
         self._busy = False
+        self._again = False  # read_now() during a scan: one more right after it
         self._hovered: _Hovered | None = None
         self._failed: _Hovered | None = None  # word whose card couldn't be drawn: don't retry every tick
         self._hovered_lemma: str | None = None
@@ -179,6 +181,7 @@ class HoverSession(QObject):
         self._cursor.stop()
         self.target = None
         self._frame = None
+        self._again = False
         self._last_shown = None
         self._shown_image = None
         self._hide_card()
@@ -275,7 +278,28 @@ class HoverSession(QObject):
         self.tracker.reset()  # it remembered the old text as already announced
         return False
 
+    def read_now(self) -> None:
+        """Scan now, or right after the scan under way: its picture may be from before the text changed."""
+        if self._busy:
+            self._again = True
+        else:
+            self.scan()
+
+    def frame_image(self) -> Image.Image | None:
+        """The game as it was last read."""
+        return self._frame.image if self._frame is not None else None
+
+    def _scan_finished(self) -> None:
+        self.scanned.emit(self._frame.scene.text_signature if self._frame is not None else ())
+        if self._again:
+            self._again = False
+            QTimer.singleShot(0, self.scan)
+
     def _on_scene(self, scene: Scene | None, rect: QRect, scale: float, image: Image.Image | None = None) -> None:
+        self._take_scene(scene, rect, scale, image)
+        self._scan_finished()
+
+    def _take_scene(self, scene: Scene | None, rect: QRect, scale: float, image: Image.Image | None) -> None:
         self._busy = False
         if scene is None:
             self._count_empty_scan()
@@ -302,6 +326,7 @@ class HoverSession(QObject):
         if self._starting:
             self._finish_loading(f"Could not read the screen: {message}")
         self.window.status(f"Hover scan failed: {message}")
+        self._scan_finished()
 
     # --- cursor ------------------------------------------------------------------
     def _words(self, paragraph: Paragraph) -> list[AnnotatedWord]:

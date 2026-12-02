@@ -76,6 +76,9 @@ class CaptureFlow(QObject):
 
     def _restore_after_capture(self) -> None:
         self._overlay = None
+        if self.window.panel.visible:
+            self.window.showMinimized()  # the game panel stands in for it
+            return
         self.window.show()
         self.window.raise_()
         self.window.activateWindow()

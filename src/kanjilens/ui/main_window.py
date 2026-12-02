@@ -27,30 +27,32 @@ from PySide6.QtWidgets import (
 )
 
 from .. import config, ocr, translate
-from ..capture import screen
 from ..annotate import word_at, word_spans
+from ..capture import screen
 from ..config import Region, Settings
 from ..known import KnownStore
 from ..reader import Reader, SentenceAnalysis
-from ..study import Context, StudyStore
 from ..scene.layout import sentence_span, sentences
+from ..study import Context, StudyStore
 from ..text.chars import is_japanese
 from . import detail_html, theme, word_menu
 from .capture_flow import CaptureFlow
 from .cat_installer import CatInstaller
-from .image_canvas import ImageCanvas
+from .game_panel import hotkey_text
 from .hover_session import HoverSession
-from .learning import LearningActions
-from .translations import TRANSLATING, TranslationService, text_translation
+from .image_canvas import ImageCanvas
 from .known_panel import KnownPanel
+from .learning import LearningActions
 from .live_session import LiveSession
-from .targets import RegionTarget, Target, WindowTarget
-from .window_picker import AREA_CHOICE, WindowPicker
+from .panel_session import PanelSession
 from .ruby_view import RubyView
 from .study_panel import StudyPanel
-from .text_log import TextLog
+from .targets import RegionTarget, Target, WindowTarget
 from .text_blocks import TextBlocks
+from .text_log import TextLog
 from .text_size import SizeButtons, TitledBlock, scaled_html
+from .translations import TRANSLATING, TranslationService, text_translation
+from .window_picker import AREA_CHOICE, WindowPicker
 from .workers import Background
 
 log = logging.getLogger(__name__)
@@ -84,6 +86,7 @@ class MainWindow(QMainWindow):
     knownHotkeyPressed = Signal()
     unknownHotkeyPressed = Signal()
     studyHotkeyPressed = Signal()
+    translateHotkeyPressed = Signal()
     analysisChanged = Signal()
 
     def __init__(self, ctx: AppContext) -> None:
@@ -113,6 +116,10 @@ class MainWindow(QMainWindow):
         self.hover = HoverSession(self)
         self.text_blocks.register("card", lambda p, base: self.hover.card.set_text_percent(p))
         self.text_blocks.apply("card")
+        self.panel = PanelSession(self)
+        self.text_blocks.register("panel", self.panel.set_text_percent, self.panel.panel.scroll.viewport())
+        self.text_blocks.apply("panel")
+        self.translateHotkeyPressed.connect(self.panel.translate, Qt.ConnectionType.QueuedConnection)
         self.hover.card.set_show_ruby(ctx.settings.show_furigana)
         self.hover.card.set_show_jlpt(ctx.settings.show_jlpt_colors)
         self.hover.stateChanged.connect(self._on_hover_state)
@@ -148,6 +155,9 @@ class MainWindow(QMainWindow):
         self.hover_action = self._action(bar, "Hover", self.toggle_hover, "Ctrl+H",
                                          "Pick the game window, then point at Japanese text for readings, meanings and translation (Ctrl+Alt+H anywhere)")
         bar.widgetForAction(self.hover_action).setObjectName("primary")
+        self._action(bar, "Game panel", lambda: self.panel.open(), "Ctrl+G",
+                     "Cards of the game's lines: furigana, translation, grammar and words to study "
+                     f"({hotkey_text(self.ctx.settings.translate_hotkey)} translates the screen)")
         self._action(bar, "Live panel", lambda: self.live.toggle(), "Ctrl+L",
                      "Watch a text box continuously and show it with furigana in a floating panel (Ctrl+Alt+L anywhere)")
         self._action(bar, "Capture", self.start_capture, "Ctrl+Shift+C", "Grab the screen once and select text (hides this window first)")
@@ -576,6 +586,7 @@ class MainWindow(QMainWindow):
         self.study_panel.set_show_ruby(enabled)
         if self.live.overlay is not None:
             self.live.overlay.ruby.set_show_ruby(enabled)
+        self.panel.set_show_ruby(enabled)
         self.update_settings(show_furigana=enabled)
 
     def _toggle_jlpt(self, enabled: bool) -> None:
@@ -584,6 +595,7 @@ class MainWindow(QMainWindow):
         self.known_panel.set_show_levels(enabled)
         if self.live.overlay is not None:
             self.live.overlay.ruby.set_show_jlpt(enabled)
+        self.panel.set_show_jlpt(enabled)
         self.update_settings(show_jlpt_colors=enabled)
 
     def _step_text(self, block: str, direction: int) -> None:

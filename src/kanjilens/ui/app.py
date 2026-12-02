@@ -107,6 +107,7 @@ def run(initial_command: str | None = None) -> int:
         settings.known_hotkey: window.knownHotkeyPressed.emit,
         settings.unknown_hotkey: window.unknownHotkeyPressed.emit,
         settings.study_hotkey: window.studyHotkeyPressed.emit,
+        settings.translate_hotkey: window.translateHotkeyPressed.emit,
     })
     if hotkeys.start():
         window.status(f"Hotkeys: hover {settings.hover_hotkey} · capture {settings.hotkey} · live panel {settings.live_hotkey}", 6000)
@@ -128,6 +129,7 @@ def _shutdown(window: MainWindow) -> None:
     """Let in-flight OCR/translation finish (bounded), then close the databases."""
     window.live.stop()
     window.hover.close()
+    window.panel.stop()
     window.study_panel.stop()
     window.cat_installer.stop()
     window.background.wait(SHUTDOWN_WAIT_MS)
@@ -143,6 +145,8 @@ def _dispatch(window: MainWindow, command: str) -> None:
         window.live.toggle()
     elif command == "hover":
         window.toggle_hover()
+    elif command == "panel":
+        window.panel.open()
     else:
         window.showNormal()
         window.raise_()

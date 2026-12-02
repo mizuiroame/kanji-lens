@@ -258,8 +258,12 @@ class StudyPanel(QWidget):
                 self._show_answer()
             self._update_buttons()
 
+    def start(self) -> None:
+        """Cards become due while it is shown."""
+        self._timer.start()
+
     def stop(self) -> None:
-        """Before the databases are closed."""
+        """Before the databases are closed, or while it isn't shown."""
         self._timer.stop()
 
     def _still_there(self, lemma: str) -> bool:

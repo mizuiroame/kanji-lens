@@ -509,3 +509,34 @@ def test_main_window_opens_fully_inside_the_primary_screen(window):
     available = QApplication.primaryScreen().availableGeometry()
     assert available.contains(window.geometry())
     assert window.y() > available.top()  # title bar reachable
+
+
+def test_every_finished_scan_is_told_with_the_text_and_the_picture(window):
+    seen = []
+    window.hover.scanned.connect(lambda texts: seen.append(texts))
+    window.hover.start(FakeTarget())
+    settle(window, scans=3)  # the text is the same after the first
+    assert len(seen) >= 3 and seen[-2:] == [(TEXT,), (TEXT,)]  # also when it didn't change
+    assert window.hover.frame_image() is not None
+
+
+def test_read_now_scans_at_once_or_right_after_the_scan_under_way(window):
+    seen = []
+    window.hover.scanned.connect(lambda texts: seen.append(texts))
+    window.hover.start(FakeTarget())
+    window.background.wait()
+    for _ in range(5):
+        QApplication.processEvents()
+    count = len(seen)
+    window.hover._busy = True  # a scan is under way
+    window.hover.read_now()
+    window.hover._on_scene(None, QRect(200, 100, 800, 400), 1.0)  # it ends
+    for _ in range(3):
+        QApplication.processEvents()  # the one asked for starts
+        window.background.wait()
+    assert len(seen) == count + 2  # the one under way, and the one asked for
+    window.hover.read_now()  # nothing under way: at once
+    window.background.wait()
+    for _ in range(3):
+        QApplication.processEvents()
+    assert len(seen) == count + 3

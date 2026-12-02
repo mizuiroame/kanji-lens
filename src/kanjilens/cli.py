@@ -146,6 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("capture", help="capture the screen now (use with a hotkey)")
     sub.add_parser("live", help="toggle the live furigana panel (use with a hotkey)")
     sub.add_parser("hover", help="hover mode: point at text in the game window")
+    sub.add_parser("panel", help="the game panel: a card for each line of the game")
     setup = sub.add_parser("setup", help="download and build the dictionary")
     setup.add_argument("--force", action="store_true", help="re-download sources")
     setup.add_argument("--jmdict", help="use a local JMdict_e(.gz) file instead of downloading")
@@ -178,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_known(args)
     from .ui.app import run
 
-    return run(args.command if args.command in {"capture", "live", "hover"} else None)
+    return run(args.command if args.command in {"capture", "live", "hover", "panel"} else None)
 
 
 if __name__ == "__main__":

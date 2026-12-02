@@ -48,6 +48,7 @@ class RubyView(QWidget):
         self._show_jlpt = True
         self._show_ruby = True
         self._content_height = 0
+        self._fit = False  # as tall as its text, as wide as it is given (a card of the game panel)
         self._placeholder = "Capture the screen or paste Japanese text to start"
         self.set_font_size(26)
         self.setMouseTracking(True)
@@ -55,6 +56,12 @@ class RubyView(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
     # --- public API ------------------------------------------------------
+    def fit_to_content(self) -> None:
+        """Take the width given and wrap to it; only as tall as the text."""
+        self._fit = True
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._relayout()
+
     def set_font_size(self, points: int, ruby_scale: float = RUBY_SCALE, min_ruby_pt: float = MIN_RUBY_PT) -> None:
         self._base_font = theme.japanese_font(points)
         self._ruby_font = QFont(self._base_font)
@@ -130,7 +137,10 @@ class RubyView(QWidget):
             x += width + WORD_GAP
         self._layout = laid
         self._content_height = int(y + line_h + PADDING) if self._words else 0
-        self.setMinimumHeight(max(self._content_height, 80))
+        if self._fit:
+            self.setFixedHeight(self._content_height)
+        else:
+            self.setMinimumHeight(max(self._content_height, 80))
         self.updateGeometry()
         self.update()
 
@@ -139,6 +149,8 @@ class RubyView(QWidget):
         self._relayout()
 
     def sizeHint(self) -> QSize:  # noqa: N802
+        if self._fit:
+            return QSize(PADDING * 2 + 200, self._content_height)
         return QSize(640, max(self._content_height, 120))
 
     # --- painting --------------------------------------------------------

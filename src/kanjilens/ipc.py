@@ -9,7 +9,7 @@ import re
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-COMMANDS = {"capture", "show", "region", "live", "hover"}
+COMMANDS = {"capture", "show", "region", "live", "hover", "panel"}
 CONNECT_TIMEOUT_MS = 500
 MAX_BUFFER = 256
 ACK_TIMEOUT_MS = 1500

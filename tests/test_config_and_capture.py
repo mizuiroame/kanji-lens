@@ -75,3 +75,14 @@ def test_watcher_skips_folders_untouched_since_start(tmp_path):
     os.utime(old_game, (start - 50, start - 50))
     watcher = ScreenshotWatcher([tmp_path], since=start, settle=0)
     assert watcher.poll(now=start + 60) == []
+
+
+def test_panel_width_out_of_range_is_ignored(tmp_path):
+    from kanjilens import config
+
+    path = tmp_path / "settings.json"
+    path.write_text('{"panel_width": 5000, "panel_follow": false}', encoding="utf-8")
+    loaded = config.load(path)
+    assert loaded.panel_width == config.Settings.panel_width and loaded.panel_follow is False
+    path.write_text('{"panel_width": 500}', encoding="utf-8")
+    assert config.load(path).panel_width == 500

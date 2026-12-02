@@ -12,6 +12,7 @@ from . import paths
 log = logging.getLogger(__name__)
 
 RETENTION_RANGE = (0.7, 0.97)
+PANEL_WIDTH_RANGE = (280, 900)
 MAX_NEW_PER_DAY = 100
 
 
@@ -57,6 +58,10 @@ class Settings:
     study_include_known: bool = False
     study_new_per_day: int = 10
     study_retention: float = 0.9  # wanted probability of remembering; higher = more reviews
+    # The game panel: a card for each line of the game.
+    panel_follow: bool = True  # a card for each new line; False = only when Translate is pressed
+    panel_width: int = 420  # logical pixels
+    translate_hotkey: str = "<ctrl>+<alt>+t"
 
     def with_changes(self, **changes) -> "Settings":
         return replace(self, **changes)
@@ -92,6 +97,8 @@ def _from_dict(raw: dict) -> Settings:
         data["study_retention"] = float(_valid_number(data["study_retention"], *RETENTION_RANGE, Settings.study_retention))
     if "study_new_per_day" in data:
         data["study_new_per_day"] = int(_valid_number(data["study_new_per_day"], 0, MAX_NEW_PER_DAY, Settings.study_new_per_day))
+    if "panel_width" in data:
+        data["panel_width"] = int(_valid_number(data["panel_width"], *PANEL_WIDTH_RANGE, Settings.panel_width))
     if "screenshot_dirs" in data:
         data["screenshot_dirs"] = tuple(str(d) for d in data["screenshot_dirs"])
     return Settings(**data)
