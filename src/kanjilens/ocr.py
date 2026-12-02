@@ -1,23 +1,38 @@
-"""Japanese OCR via manga-ocr (optional dependency, loaded lazily), on an NVIDIA GPU when there is one."""
+"""Japanese OCR: manga-ocr on ONNX Runtime (reader_onnx), on the graphics card through DirectML when there is one.
+
+The model (~440 MB) is downloaded once from KanjiLens' releases (``kanjilens setup`` or the first start)."""
 
 from __future__ import annotations
 
 import logging
-import re
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from PIL import Image
 
-from .ocr_prep import split_lines
+from . import cat_download
+from .cat_download import RemoteFile, RemoteModel
 
 log = logging.getLogger(__name__)
 
-_WHITESPACE = re.compile(r"\s+")
-BATCH_PIECES = 16  # pieces read at once; bounds the video memory taken from the game (~1 GB)
-MAX_TOKENS = 300  # as manga-ocr does
+BATCH_PIECES = 16  # pieces read at once; bounds the memory taken from the game
 MIN_CROP_PX = 4
-MODEL_NAME = "kha-white/manga-ocr-base"
+READER = RemoteModel(
+    "reader",
+    (
+        RemoteFile("reader-encoder_model.onnx", "encoder_model.onnx", 343377067,
+                   "df35f64c2400ea860c70a2d06f2a1f99892374a78c89fcf35308076557a3863f"),
+        RemoteFile("reader-decoder_cross.onnx", "decoder_cross.onnx", 9455375,
+                   "13ae99ba1e241a1ddb8f12a3734ebba364946d32ba92a151a2ce23562bdcbb9b"),
+        RemoteFile("reader-decoder_step.onnx", "decoder_step.onnx", 89043849,
+                   "4c906cc6b4c7fc5943206e5c79a726b8052fef687f676d01deb6473be9b8c582"),
+        RemoteFile("reader-vocab.txt", "vocab.txt", 24072,
+                   "344fbb6b8bf18c57839e924e2c9365434697e0227fac00b88bb4899b78aa594d"),
+    ),
+    base_url="https://github.com/mizuiroame/kanji-lens/releases/download/reader-1/",
+    folder="reader-1",
+    marker="encoder_model.onnx",
+)
 
 
 class OcrUnavailable(RuntimeError):
@@ -25,37 +40,21 @@ class OcrUnavailable(RuntimeError):
 
 
 def is_available() -> bool:
-    try:
-        import manga_ocr  # noqa: F401
-    except ImportError:
-        return False
-    return True
+    from importlib.util import find_spec
 
-
-def _is_gpu_error(exc: Exception) -> bool:
-    """Out of video memory, or a driver/GPU the installed PyTorch can't use."""
-    text = str(exc)
-    return "out of memory" in text or "CUDA" in text or "cuda" in text
+    return find_spec("onnxruntime") is not None
 
 
 def _too_small(image: Image.Image) -> bool:
     return image.width < MIN_CROP_PX or image.height < MIN_CROP_PX
 
 
-def _on_disk() -> str | None:
-    """The downloaded copy of the model. Loading it by name instead asks Hugging Face about
-    every file first, one by one: ~2 s, and nothing works without internet."""
-    try:
-        from huggingface_hub import snapshot_download
-
-        return snapshot_download(MODEL_NAME, local_files_only=True)
-    except (ImportError, OSError):  # not downloaded yet (LocalEntryNotFoundError is an OSError)
-        return None
+def install(progress: Callable[[int, int], None] = lambda done, total: None) -> None:
+    """Download the model (once)."""
+    cat_download.install(READER, progress)
 
 
 class OcrEngine:
-    """Wraps MangaOcr. The model (~450 MB) downloads on first use, then is cached."""
-
     def __init__(self, use_gpu: bool = True) -> None:
         self._use_gpu = use_gpu
         self._model = None
@@ -65,44 +64,33 @@ class OcrEngine:
     def _ensure_model(self, download: bool = True):
         with self._lock:
             if self._model is None:
-                try:
-                    from manga_ocr import MangaOcr
-                except ImportError as exc:
-                    raise OcrUnavailable(
-                        "OCR is not installed. Run: pip install 'kanjilens[ocr]'"
-                    ) from exc
-                log.info("loading manga-ocr model (first run downloads it)")
-                self._model = self._load(MangaOcr, download)
+                if not is_available():
+                    raise OcrUnavailable("OCR is not installed. Run: pip install 'kanjilens[ocr]'")
+                if not self.is_cached():
+                    if not download:
+                        raise OcrUnavailable("the text reader isn't downloaded yet")
+                    log.info("downloading the text reader (once, ~440 MB)")
+                    install()
+                self._model = self._load()
                 log.info("text reader running on %s", self.device)
             return self._model
 
-    def _load(self, factory, download: bool = True):
-        try:
-            return self._create(factory, not self._use_gpu, download)
-        except Exception as exc:
-            if not self._use_gpu or not _is_gpu_error(exc):
-                raise
-            log.warning("the GPU can't be used, reading on the CPU: %s", exc)
-            self._use_gpu = False
-            return self._create(factory, True, download)
+    def _load(self):
+        from .reader_onnx import OnnxReader
 
-    @staticmethod
-    def _create(factory, force_cpu: bool, download: bool = True):
-        folder = _on_disk()
-        if folder is not None:
-            try:
-                return factory(folder, force_cpu=force_cpu)
-            except OSError as exc:  # a file is missing or damaged
-                if not download:
-                    raise OcrUnavailable(f"the text reader on disk can't be loaded: {exc}") from exc
-                log.warning("the text reader on disk can't be loaded, downloading it again: %s", exc)
-        if not download:
-            raise OcrUnavailable("the text reader isn't downloaded yet")
-        return factory(MODEL_NAME, force_cpu=force_cpu)
+        folder = cat_download.model_dir(READER)
+        try:
+            return OnnxReader(folder, self._use_gpu)
+        except Exception as exc:
+            if not self._use_gpu:
+                raise
+            log.warning("the graphics card can't be used, reading on the CPU: %s", exc)
+            self._use_gpu = False
+            return OnnxReader(folder, use_gpu=False)
 
     def is_cached(self) -> bool:
         """Downloaded: it can be loaded without internet."""
-        return _on_disk() is not None
+        return cat_download.is_installed(READER)
 
     @property
     def loaded(self) -> bool:
@@ -110,13 +98,8 @@ class OcrEngine:
 
     @property
     def device(self) -> str:
-        """What the model runs on, for people: "NVIDIA GeForce RTX 4070" or "CPU"."""
-        kind = getattr(getattr(getattr(self._model, "model", None), "device", None), "type", "cpu")
-        if kind == "cuda":
-            import torch
-
-            return torch.cuda.get_device_name()
-        return kind.upper()
+        """What the model runs on, for people."""
+        return getattr(self._model, "device", "CPU")
 
     def warm_up(self, download: bool = True) -> None:
         """``download=False``: only from disk, for loading it ahead without anybody waiting."""
@@ -125,6 +108,8 @@ class OcrEngine:
     def read(self, image: Image.Image) -> str:
         if _too_small(image):
             return ""
+        from .ocr_prep import split_lines
+
         self._ensure_model()
         pieces = split_lines(image) or [image]
         return "".join(self._recognize(pieces))
@@ -134,7 +119,7 @@ class OcrEngine:
         return self.read_lines([(crop, vertical)])[0]
 
     def read_lines(self, crops: Sequence[tuple[Image.Image, bool]]) -> list[str]:
-        """Read several ``(crop, vertical)`` lines together: much faster than one by one on a GPU."""
+        """Read several ``(crop, vertical)`` lines together: much faster than one by one."""
         from .scene.lines import line_pieces
 
         groups = [[] if _too_small(crop) else line_pieces(crop, vertical) for crop, vertical in crops]
@@ -145,43 +130,21 @@ class OcrEngine:
         return ["".join(next(texts) for _ in group) for group in groups]
 
     def _recognize(self, pieces: Sequence[Image.Image]) -> list[str]:
-        with self._infer_lock:  # one MangaOcr instance: never run two inferences at once
-            try:
-                return self._infer(self._ensure_model(), pieces)
-            except RuntimeError as exc:
-                if self.device == "CPU" or not _is_gpu_error(exc):
-                    raise
-                log.warning("GPU failed, continuing on the CPU: %s", exc)
-            # Outside the except block: the error keeps the GPU model alive through its traceback.
-            return self._infer(self._reload_on_cpu(), pieces)
-
-    def _reload_on_cpu(self):
-        """A fresh copy: after a driver error even moving the old one off the GPU can fail."""
-        import gc
-
-        import torch
-        from manga_ocr import MangaOcr
-
-        with self._lock:
-            self._use_gpu = False
-            self._model = None
-            self._model = self._create(MangaOcr, True)
-        try:
-            gc.collect()
-            torch.cuda.empty_cache()  # give the memory back to the game
-        except RuntimeError as exc:
-            log.info("could not release video memory: %s", exc)
-        return self._model
+        with self._infer_lock:  # one model: never two readings at once
+            model = self._ensure_model()
+            texts: list[str] = []
+            for start in range(0, len(pieces), BATCH_PIECES):
+                texts.extend(self._read_batch(model, pieces[start:start + BATCH_PIECES]))
+            return texts
 
     @staticmethod
-    def _infer(model, pieces: Sequence[Image.Image]) -> list[str]:
-        from manga_ocr.ocr import post_process
-
-        texts: list[str] = []
-        for start in range(0, len(pieces), BATCH_PIECES):
-            images = [piece.convert("L").convert("RGB") for piece in pieces[start : start + BATCH_PIECES]]
-            pixels = model.processor(images, return_tensors="pt").pixel_values.to(model.model.device)
-            tokens = model.model.generate(pixels, max_length=MAX_TOKENS).cpu()
-            decoded = model.tokenizer.batch_decode(tokens, skip_special_tokens=True)
-            texts.extend(_WHITESPACE.sub("", post_process(text)) for text in decoded)
-        return texts
+    def _read_batch(model, batch: Sequence[Image.Image]) -> list[str]:
+        try:
+            hidden = model.encode(batch)
+        except Exception as exc:  # the game took the card's memory, a driver error...
+            if not model.on_gpu:
+                raise
+            log.warning("the graphics card failed, continuing on the CPU: %s", exc)
+            model.use_cpu()
+            hidden = model.encode(batch)
+        return model.decode(hidden)  # always on the CPU: its errors are not the card's

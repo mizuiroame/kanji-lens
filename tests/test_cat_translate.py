@@ -311,7 +311,7 @@ def both(monkeypatch):
     FakeCat.error, FakeCat.made = None, 0
     monkeypatch.setattr(translate, "CatTranslator", FakeCat)
     monkeypatch.setattr(cat_download, "installed", lambda: SMALL)
-    monkeypatch.setattr(translate, "_argos", lambda: (None, SimpleNamespace(translate=lambda text, a, b: "from Argos")))
+    monkeypatch.setattr(translate, "_argos_translate", lambda text: "from Argos")
     monkeypatch.setattr(translate, "is_model_installed", lambda: True)
     translate.reset()
     yield
@@ -328,7 +328,7 @@ def test_cat_gets_the_names_as_they_are_read_and_argos_the_text(both, monkeypatc
     translate.translate("綾城さん。", "アヤシロさん。")
     assert seen == ["アヤシロさん。"]
     monkeypatch.setattr(cat_download, "installed", lambda: None)
-    monkeypatch.setattr(translate, "_argos", lambda: (None, SimpleNamespace(translate=lambda text, a, b: text)))
+    monkeypatch.setattr(translate, "_argos_translate", lambda text: text)
     assert translate.translate("綾城さん。", "アヤシロさん。") == "綾城さん。"
 
 

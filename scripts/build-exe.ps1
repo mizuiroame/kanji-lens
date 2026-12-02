@@ -14,11 +14,12 @@ $MaxBytes = 2GB  # GitHub's limit for a release file
 if (-not (Test-Path $Ready)) {
     Write-Host ">> Creating the build environment in $Venv"
     python -m venv $Venv
-    # The CPU build of PyTorch: the GPU one alone is over GitHub's limit.
-    & $Py -m pip install torch -c $Pins --index-url https://download.pytorch.org/whl/cpu
-    if ($LASTEXITCODE -ne 0) { throw "PyTorch could not be installed." }
     & $Py -m pip install "$Repo[ocr,translate]" pyinstaller -c $Pins
     if ($LASTEXITCODE -ne 0) { throw "The dependencies could not be installed." }
+    # DirectML: text read on any graphics card. Same module as onnxruntime, which it replaces.
+    & $Py -m pip uninstall -y onnxruntime
+    & $Py -m pip install --force-reinstall --no-deps onnxruntime-directml -c $Pins
+    if ($LASTEXITCODE -ne 0) { throw "ONNX Runtime (DirectML) could not be installed." }
     # The recipe takes the app from src, never from an installed copy.
     & $Py -m pip uninstall -y kanjilens
     New-Item -ItemType File -Force $Ready | Out-Null

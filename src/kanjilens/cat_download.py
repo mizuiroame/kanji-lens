@@ -1,4 +1,5 @@
-"""Download the CAT-Translate models (optional, ja -> en). Interrupted downloads go on where they were."""
+"""Download models from KanjiLens' releases: CAT-Translate (optional, ja -> en) and the text reader.
+Every file is checked (SHA-256); interrupted downloads go on where they were."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ import shutil
 import threading
 import urllib.request
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,10 +40,13 @@ class RemoteFile:
 
 
 @dataclass(frozen=True)
-class CatModel:
+class RemoteModel:
     name: str
     files: tuple[RemoteFile, ...]
-    gpu_mb: int  # video memory it takes, measured
+    gpu_mb: int = 0  # video memory it takes, measured
+    base_url: str = BASE_URL  # the release it is in
+    folder: str = ""  # under models/; default: cat-translate-<name>
+    marker: str = MODEL_FILE  # the file that is there once it is complete
 
     @property
     def size(self) -> int:
@@ -50,6 +55,9 @@ class CatModel:
     @property
     def title(self) -> str:
         return f"CAT-Translate {self.name.upper()}"
+
+
+CatModel = RemoteModel
 
 
 _SHARED = (
@@ -74,41 +82,48 @@ def models_dir() -> Path:
     return paths.data_dir() / "models"
 
 
-def model_dir(model: CatModel) -> Path:
-    return models_dir() / f"cat-translate-{model.name}"
+def model_dir(model: RemoteModel) -> Path:
+    return models_dir() / (model.folder or f"cat-translate-{model.name}")
 
 
-def is_installed(model: CatModel) -> bool:
-    return (model_dir(model) / MODEL_FILE).exists()  # the folder only gets its name once it is complete
+def is_installed(model: RemoteModel) -> bool:
+    return (model_dir(model) / model.marker).exists()  # the folder only gets its name once it is complete
 
 
 def installed() -> CatModel | None:
     return next((m for m in MODELS if is_installed(m)), None)
 
 
-def install(model: CatModel, progress: Progress = lambda done, total: None,
-            cancel: threading.Event | None = None) -> None:
-    if is_installed(model):
-        return
+@contextmanager
+def download_lock():
+    """One download at a time, also across windows and the command line."""
     models_dir().mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(models_dir() / "download.lock"))
     lock.setStaleLockTime(0)  # a long download isn't a stale one; a dead program's still is
     if not lock.tryLock(0):
         raise OSError("It is already being downloaded by another window")
     try:
-        _install(model, progress, cancel or threading.Event())
+        yield
     finally:
         lock.unlock()
 
 
+def install(model: CatModel, progress: Progress = lambda done, total: None,
+            cancel: threading.Event | None = None) -> None:
+    if is_installed(model):
+        return
+    with download_lock():
+        _install(model, progress, cancel or threading.Event())
+
+
 def _install(model: CatModel, progress: Progress, cancel: threading.Event) -> None:
-    staging = models_dir() / f"cat-translate-{model.name}.part"
+    staging = model_dir(model).with_name(model_dir(model).name + ".part")
     staging.mkdir(exist_ok=True)
     _check_space(model, staging)
     done = 0
     for remote in model.files:
         start = done
-        _fetch(BASE_URL + remote.asset, staging / remote.asset, remote,
+        fetch(model.base_url + remote.asset, staging / remote.asset, remote,
                lambda got: progress(start + got, model.size), cancel)
         done += remote.size
     _assemble(model, staging)
@@ -141,7 +156,8 @@ def _check(cancel: threading.Event) -> None:
         raise DownloadCancelled("The download was stopped; it goes on from there next time")
 
 
-def _fetch(url: str, dest: Path, remote: RemoteFile, progress: Callable[[int], None], cancel: threading.Event) -> None:
+def fetch(url: str, dest: Path, remote: RemoteFile, progress: Callable[[int], None], cancel: threading.Event) -> None:
+    """Download one file to ``dest``, going on from what is there, and check it."""
     if dest.exists() and dest.stat().st_size > remote.size:
         dest.unlink()
     have = dest.stat().st_size if dest.exists() else 0

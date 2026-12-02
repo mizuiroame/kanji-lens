@@ -27,8 +27,8 @@ tricked into taking from the wrong place, or another program or user on the PC
 driving it.
 
 Out of scope: the games themselves, Windows, Python, and bugs that belong to a
-library alone (PyTorch, manga-ocr, RapidOCR and ONNX Runtime, Argos Translate,
-Qt). Please report those upstream.
+library alone (ONNX Runtime, RapidOCR, CTranslate2, SentencePiece, Qt). Please
+report those upstream.
 
 ## How KanjiLens handles your data
 
@@ -40,13 +40,16 @@ Qt). Please report those upstream.
 - **Offline after setup.** Reading, the dictionary and translation run on
   your PC. The network is used only to install and set up:
   - `scripts/install-windows.ps1` (and `install-linux.sh`) installs Python
-    packages with pip, from PyPI and PyTorch's own index for CPU-only PyTorch.
+    packages with pip, from PyPI (with an NVIDIA card, also NVIDIA's cuBLAS).
   - `kanjilens setup` downloads JMdict from EDRDG and the JLPT lists from a
     fixed commit of their GitHub repository, only over `https://` (a redirect
     to anything else is refused), at most 200 MB each.
-  - The OCR model (manga-ocr, about 450 MB) is downloaded from Hugging Face by
-    its library the first time it's used, and the translation model through
-    Argos Translate's package index during setup.
+  - The text reader (manga-ocr in ONNX, about 440 MB) is downloaded from this
+    repository's `reader-1` GitHub release, and CAT-Translate from its
+    `cat-translate-1` release; every file's SHA-256 is fixed in the code and
+    checked. Argos Translate's ja→en model comes from argos-net.com as one
+    archive whose SHA-256 is fixed too; KanjiLens unpacks it itself and skips
+    any entry that would land outside its folder.
 - **What's kept**, in `%APPDATA%\kanjilens` (`~/.local/share/kanjilens` on
   Linux): the dictionary (`dictionary.sqlite`), your known words and kanji
   (`user.sqlite`), `settings.json` and `kanjilens.log`. The log records what

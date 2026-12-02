@@ -58,9 +58,14 @@ def _print_analysis(text: str, show_definitions: bool) -> None:
 
 
 def _cmd_setup(args) -> int:
+    from . import ocr
     from .setup_data import run_setup
 
     run_setup(force=args.force, jmdict_file=Path(args.jmdict) if args.jmdict else None)
+    if ocr.is_available() and not ocr.OcrEngine().is_cached():
+        status = _download("The text reader", ocr.READER.size, ocr.install)
+        if status:
+            return status
     if args.translation:
         from . import translate
 
@@ -76,7 +81,12 @@ def _install_cat() -> int:
     from . import cat_download, cat_translate, config
 
     model = cat_translate.recommended(config.load().use_gpu)
-    print(f"Downloading {model.title} ({model.size / 1e9:.1f} GB)...")
+    return _download(model.title, model.size, lambda report: cat_download.install(model, report))
+
+
+def _download(title: str, size: int, install) -> int:
+    """``install(report)``; prints the percentage. Returns the exit status."""
+    print(f"Downloading {title} ({size / 1e9:.1f} GB)...")
     shown = -1
 
     def report(done: int, total: int) -> None:
@@ -87,14 +97,14 @@ def _install_cat() -> int:
             print(f"\r{percent}%", end="", flush=True)
 
     try:
-        cat_download.install(model, report)
+        install(report)
     except OSError as exc:
         print(f"\nIt could not be downloaded: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("\nStopped; it goes on from there next time.", file=sys.stderr)
         return 1
-    print(f"\r{model.title} installed.")
+    print(f"\r{title} installed.")
     return 0
 
 

@@ -9,6 +9,7 @@ import logging
 import re
 from pathlib import Path
 
+from . import nvidia
 from .cat_download import LARGE, SMALL, CatModel, model_dir
 from .text.chars import is_japanese
 
@@ -33,15 +34,10 @@ class NotTranslated(RuntimeError):
 
 def _cuda_memory() -> tuple[int, int] | None:
     """(free, total) video memory in MB; None without a usable NVIDIA card."""
-    try:
-        import torch  # also makes its CUDA libraries available to CTranslate2
-        if not torch.cuda.is_available():
-            return None
-        free, total = torch.cuda.mem_get_info()
-    except Exception as exc:  # noqa: BLE001 - any driver problem means the CPU
-        log.info("no GPU for the translation: %s", exc)
-        return None
-    return free // 2**20, total // 2**20
+    memory = nvidia.memory()
+    if memory is not None:
+        nvidia.add_cuda_libraries()  # cuBLAS for CTranslate2, from NVIDIA's pip packages
+    return memory
 
 
 def recommended(use_gpu: bool = True) -> CatModel:

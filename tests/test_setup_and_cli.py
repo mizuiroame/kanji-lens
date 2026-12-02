@@ -69,3 +69,35 @@ def test_redirects_to_http_are_refused():
     req = urllib.request.Request("https://example.com/a")
     with pytest.raises(urllib.error.URLError):
         _HttpsOnlyRedirects().redirect_request(req, None, 302, "Found", {}, "http://evil.example/a")
+
+
+def test_setup_downloads_the_text_reader_once(monkeypatch, capsys):
+    import types
+
+    from kanjilens import cli, ocr
+
+    monkeypatch.setattr("kanjilens.setup_data.run_setup", lambda **kwargs: None)
+    downloads = []
+
+    def install(report):
+        report(ocr.READER.size // 2, ocr.READER.size)
+        report(ocr.READER.size, ocr.READER.size)
+        downloads.append(1)
+
+    monkeypatch.setattr(ocr, "install", install)
+    args = types.SimpleNamespace(force=False, jmdict=None, translation=False, cat=False)
+    monkeypatch.setattr(ocr.OcrEngine, "is_cached", lambda self: False)
+    assert cli._cmd_setup(args) == 0 and downloads == [1]
+    assert "100%" in capsys.readouterr().out
+    monkeypatch.setattr(ocr.OcrEngine, "is_cached", lambda self: True)
+    assert cli._cmd_setup(args) == 0 and downloads == [1]
+
+
+def test_a_download_that_fails_is_told(monkeypatch, capsys):
+    from kanjilens import cli
+
+    def broken(report):
+        raise OSError("no internet")
+
+    assert cli._download("The text reader", 10, broken) == 1
+    assert "no internet" in capsys.readouterr().err

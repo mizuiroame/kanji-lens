@@ -17,23 +17,22 @@ Windows 10/11 is the tested platform. Linux (X11) should work but hasn't been te
 
 ## Install (Windows)
 
-**Without Python:** download `KanjiLens-<version>-windows.zip` from the [latest release](https://github.com/mizuiroame/kanji-lens/releases/latest), unzip it and open `KanjiLens.exe` (keep the `_internal` folder next to it). The first start downloads about 600 MB. It reads on the CPU. The file isn't signed, so Windows may show a warning.
+**Without Python:** download `KanjiLens-<version>-windows.zip` from the [latest release](https://github.com/mizuiroame/kanji-lens/releases/latest), unzip it and open `KanjiLens.exe` (keep the `_internal` folder next to it). The first start downloads about 600 MB. It reads text on any graphics card (DirectML), or on the CPU. The file isn't signed, so Windows may show a warning.
 
-**With NVIDIA acceleration, or from the code** (requires Python 3.10+):
+**From the code, or CAT-Translate on an NVIDIA card** (requires Python 3.10+):
 
 ```powershell
 git clone https://github.com/mizuiroame/kanji-lens; cd kanji-lens
 powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 ```
 
-This sets up a private Python environment in `%LOCALAPPDATA%\KanjiLens` and installs PyTorch: the GPU build (~2.5 GB) if you have an NVIDIA card, or the CPU build otherwise (`-Cpu` forces it). It downloads the dictionary, the JLPT lists, the OCR model (~450 MB) and the translation model, then adds **KanjiLens** to the Start menu. After that, everything runs offline.
+This sets up a private Python environment in `%LOCALAPPDATA%\KanjiLens` with ONNX Runtime for any graphics card (DirectML; `-Cpu` leaves it on the CPU), and with an NVIDIA card the cuBLAS libraries CAT-Translate needs on it (~600 MB). It downloads the dictionary, the JLPT lists, the text reader (~450 MB) and the translation model, then adds **KanjiLens** to the Start menu. After that, everything runs offline. No PyTorch is needed.
 
 <details>
 <summary>From source / Linux (experimental)</summary>
 
 ```bash
 python -m venv .venv && . .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e ".[ocr,translate,dev]"
 kanjilens setup --translation
 kanjilens
@@ -107,7 +106,7 @@ kanjilens hover | panel | live | capture  # control the running app (e.g. from a
 
 ```
 game window ─► PP-OCRv3 text detector ─► drop furigana, merge fragments, recover lone characters
-            ─► per-line cache (position + content) ─► manga-ocr on new lines (chunked at glyph gaps)
+            ─► per-line cache (position + content) ─► manga-ocr on ONNX Runtime, new lines only (chunked at glyph gaps)
             ─► paragraphs & sentences across line breaks ─► fugashi + UniDic (tokens, readings, lemmas)
             ─► word under the cursor ─► JMdict + JLPT (SQLite) ─► hover card + in-place underline
 ```
@@ -118,11 +117,11 @@ Your data lives in `%APPDATA%\kanjilens`, or `~/.local/share/kanjilens` on Linux
 - `settings.json`
 - `kanjilens.log`
 
-With an NVIDIA GPU a full screen is read in about 0.4 s instead of 2.7 s (RTX 4070), using about 1 GB of video memory. If the game leaves too little, KanjiLens continues on the CPU. Set `use_gpu` to `false` in `settings.json` to always use the CPU.
+The text reader is [manga-ocr](https://github.com/kha-white/manga-ocr) on ONNX Runtime, without PyTorch, and gives the same text: its image encoder runs on any graphics card through DirectML, its small text decoder on the CPU. On 105 real game lines it took 3.7 s with an RTX 4070 and 8 s on the CPU alone (PyTorch: 10 s on the CPU). If the graphics card fails, KanjiLens continues on the CPU. Set `use_gpu` to `false` in `settings.json` to always use the CPU. `scripts/export_reader.py` makes the decoder files from the original model. Versions before 0.5 kept manga-ocr in `%USERPROFILE%\.cache\huggingface\hub\models--kha-white--manga-ocr-base` (about 450 MB): it isn't used any more and can be deleted.
 
 The text reader loads in the background when KanjiLens opens, so Hover starts right away; it doesn't need internet once it is downloaded. Set `preload_reader` to `false` to load it only when it is first needed (it then takes a few seconds). CAT-Translate loads when Hover starts.
 
-**CAT-Translate** takes 4.4 GB of video memory (3.3B) or 1.8 GB (1.4B). If the game leaves too little, or without an NVIDIA card, it runs on the CPU, in about a second a sentence. To go back to Argos, delete `models` from the data folder. `kanjilens setup --cat` downloads it too.
+**CAT-Translate** takes 4.4 GB of video memory (3.3B) or 1.8 GB (1.4B). If the game leaves too little, or without an NVIDIA card, it runs on the CPU, in about a second a sentence. The portable build always runs it on the CPU; the install script adds what it needs for NVIDIA cards. To go back to Argos, delete `models` from the data folder. `kanjilens setup --cat` downloads it too.
 
 Hotkeys can be changed in `settings.json` (`hover_hotkey`, `known_hotkey`, `unknown_hotkey`, `translate_hotkey`, `hotkey`, `live_hotkey`).
 
@@ -147,11 +146,11 @@ KanjiLens code: MIT (see `LICENSE`). Downloaded at setup time, not redistributed
 
 - **JMdict**: © Electronic Dictionary Research and Development Group, [CC BY-SA 4.0](https://www.edrdg.org/edrdg/licence.html)
 - **JLPT lists**: [open-anki-jlpt-decks](https://github.com/jamsinclair/open-anki-jlpt-decks) (MIT), based on Jonathan Waller's lists at [tanos.co.uk](http://www.tanos.co.uk/jlpt/) (CC BY)
-- **manga-ocr**: Maciej Budyś (Apache-2.0)
+- **manga-ocr**: Maciej Budyś (Apache-2.0). The text reader in this repo's `reader-1` release is its model in ONNX: the image encoder exported by [onnx-community](https://huggingface.co/onnx-community/manga-ocr-base-ONNX), the decoder by `scripts/export_reader.py`
 - **RapidOCR / PP-OCRv3 text detector**: Apache-2.0
 - **UniDic-lite**: BSD
 - **fugashi**: MIT
-- **Argos Translate**: MIT
+- **Argos Translate**: MIT; its ja→en model is run directly with CTranslate2
 - **CAT-Translate** (CyberAgent AI Lab, based on Sarashina2.2 by SB Intuitions): MIT. The one exception: copies converted to CTranslate2 are in this repo's `cat-translate-1` release, with their license
 - **PySide6/Qt**: LGPLv3
 

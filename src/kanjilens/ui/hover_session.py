@@ -45,6 +45,7 @@ RECENT_HOVER_SECONDS = 3.0
 BOUNCE_SECONDS = 0.4  # two presses on one word closer than this are one press
 FOOTER_HINT = "Ctrl+Alt+S study · Ctrl+Alt+K known / not known · Ctrl+Alt+U furigana back · Ctrl+Alt+H hover off"
 LOADING_MODEL = "Loading the text reader…"
+DOWNLOADING_MODEL = "Downloading the text reader (440 MB, only once)…"
 READING_SCREEN = "Reading the screen…"
 NO_TEXT_YET = "No Japanese text found yet — it will be read when it appears"
 SCANS_WITHOUT_TEXT = 8  # after this many finished scans (~4 s), stop saying "reading"
@@ -98,6 +99,7 @@ class HoverSession(QObject):
         self.highlight = WordHighlight()
         self.loading = LoadingOverlay()
         self._starting = False  # between start() and the first text
+        self._downloading = False  # the text reader isn't on disk yet
         self._preloading = False  # the reader is being loaded ahead (see preload)
         self._closing = False  # the app is quitting: load nothing more
         self._model_ready = False
@@ -194,6 +196,7 @@ class HoverSession(QObject):
         session = self._session
         self._starting, self._empty_scans = True, 0
         self._model_ready = self.window.ctx.ocr.loaded
+        self._downloading = not self._model_ready and not self.window.ctx.ocr.is_cached()
         self._update_loading()
         if not self._model_ready and not self._preloading:  # else _on_preloaded goes on
             self._load_model(session)
@@ -223,7 +226,8 @@ class HoverSession(QObject):
         if rect is None or (self._model_ready and not CAPTURE_EXCLUSION):  # the latter: make way for the scan
             self.loading.hide()
             return
-        self.loading.show_message(READING_SCREEN if self._model_ready else LOADING_MODEL, rect)
+        waiting = DOWNLOADING_MODEL if self._downloading else LOADING_MODEL
+        self.loading.show_message(READING_SCREEN if self._model_ready else waiting, rect)
 
     def _finish_loading(self, last_message: str) -> None:
         self._starting = False

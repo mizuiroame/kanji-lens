@@ -1,7 +1,7 @@
 # Install KanjiLens for the current user on Windows.
 # Usage (from the repo folder):  powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 #   -NoTranslation  skip the offline translation
-#   -Cpu            don't use the NVIDIA graphics card
+#   -Cpu            don't use the graphics card
 param([switch]$NoTranslation, [switch]$Cpu)
 $ErrorActionPreference = "Stop"
 
@@ -19,47 +19,29 @@ Write-Host ">> Creating virtual environment in $Venv"
 python -m venv $Venv
 & $Py -m pip install --upgrade pip | Out-Null
 
-function Get-TorchVariant {
-    # cu126 covers GTX 900 to RTX 40; the RTX 50 family needs cu128.
-    if ($Cpu -or -not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { return "cpu" }
-    $Gpu = @(nvidia-smi --query-gpu=name --format=csv,noheader)[0]
-    if ($LASTEXITCODE -ne 0 -or -not $Gpu) { return "cpu" }
-    Write-Host ">> Graphics card: $Gpu"
-    if ($Gpu -match "RTX 50\d\d|Blackwell") { return "cu128" }
-    return "cu126"
-}
-
-function Install-Torch([string]$Variant) {
-    Write-Host ">> Installing PyTorch ($Variant)"
-    # An update may switch between CPU and GPU builds; pip alone would keep the old one.
-    $Current = (& $Py -c "import importlib.util as u; print(__import__('torch').__version__ if u.find_spec('torch') else 'none')")
-    if ($Current -ne "none" -and $Current -notlike "*+$Variant") { & $Py -m pip uninstall -y torch | Out-Null }
-    & $Py -m pip install torch --index-url "https://download.pytorch.org/whl/$Variant"
-    if ($LASTEXITCODE -ne 0) { throw "PyTorch ($Variant) could not be installed." }
-}
-
-$Variant = Get-TorchVariant
-if ($Variant -ne "cpu") { Write-Host ">> The GPU build of PyTorch is a ~2.5 GB download. Use -Cpu to skip it." }
-Install-Torch $Variant
-if ($Variant -ne "cpu") {
-    & $Py -W ignore -c "import torch; assert torch.cuda.is_available(); torch.ones(8, device='cuda').sum().item()"
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host ">> PyTorch can't use this graphics card; using the CPU instead. A newer NVIDIA driver may fix it."
-        Install-Torch "cpu"
-    }
-}
-
 $Extras = if ($NoTranslation) { "ocr" } else { "ocr,translate" }
 Write-Host ">> Installing KanjiLens [$Extras]"
 & $Py -m pip install "$Repo[$Extras]"
 if ($LASTEXITCODE -ne 0) { throw "KanjiLens could not be installed." }
 
-$Exe = Join-Path $Venv "Scripts\kanjilens.exe"
-Write-Host ">> Building dictionary"
-if ($NoTranslation) { & $Exe setup } else { & $Exe setup --translation }
+if (-not $Cpu) {
+    # DirectML reads text on any graphics card. It is the same module as onnxruntime, so it replaces it.
+    Write-Host ">> Installing ONNX Runtime for the graphics card (DirectML)"
+    & $Py -m pip uninstall -y onnxruntime | Out-Null
+    & $Py -m pip install --force-reinstall --no-deps "onnxruntime-directml>=1.20"
+    if ($LASTEXITCODE -ne 0) { throw "ONNX Runtime (DirectML) could not be installed." }
+    $Nvidia = (Get-Command nvidia-smi -ErrorAction SilentlyContinue) -and -not $NoTranslation
+    if ($Nvidia) {
+        Write-Host ">> NVIDIA card: installing cuBLAS for CAT-Translate on the graphics card (~600 MB)"
+        & $Py -m pip install "nvidia-cublas-cu12>=12.4"
+        if ($LASTEXITCODE -ne 0) { Write-Host ">> cuBLAS could not be installed; CAT-Translate will use the CPU." }
+    }
+}
 
-Write-Host ">> Pre-downloading the OCR model (~450 MB, one time)"
-& $Py -c "from kanjilens.ocr import OcrEngine; OcrEngine().warm_up()"
+$Exe = Join-Path $Venv "Scripts\kanjilens.exe"
+Write-Host ">> Building the dictionary and downloading the text reader (~450 MB, once)"
+if ($NoTranslation) { & $Exe setup } else { & $Exe setup --translation }
+if ($LASTEXITCODE -ne 0) { throw "The setup did not finish; run the script again to go on from there." }
 
 Write-Host ">> Creating Start menu shortcuts"
 $Programs = [Environment]::GetFolderPath("Programs")

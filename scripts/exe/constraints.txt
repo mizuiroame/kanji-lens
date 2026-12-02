@@ -1,4 +1,2 @@
-# Versions the portable build was tested with. A new release of one of these can break the exe
-# (transformers 5.25 added `kernels`, whose data PyInstaller doesn't collect): test before raising them.
-torch==2.14.1
-transformers==5.24.1
+# Versions the portable build was tested with: test the exe before raising them.
+onnxruntime-directml==1.24.4

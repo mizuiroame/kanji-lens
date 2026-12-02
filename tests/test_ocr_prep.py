@@ -60,15 +60,25 @@ def test_blank_image_has_no_pieces():
     assert split_lines(Image.new("RGB", (50, 50), "white")) == []
 
 
+class _FakeModel:
+    on_gpu = False
+
+    def __init__(self, sizes):
+        self.sizes = sizes
+
+    def encode(self, pieces):
+        self.sizes += [piece.size for piece in pieces]
+        return list(pieces)
+
+    def decode(self, hidden):
+        return [f"行{i}" for i, _ in enumerate(hidden, 1)]
+
+
 class _FakeEngine(OcrEngine):
     def __init__(self):
         super().__init__()
-        self._model = object()
         self.sizes = []
-
-    def _infer(self, model, pieces):
-        self.sizes += [piece.size for piece in pieces]
-        return [f"行{i}" for i, _ in enumerate(pieces, 1)]
+        self._model = _FakeModel(self.sizes)
 
 
 def test_engine_reads_each_line_in_order():

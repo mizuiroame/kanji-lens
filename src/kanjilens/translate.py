@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 
-from . import cat_download
+from . import argos, cat_download
 from .cat_translate import CatTranslator, NotTranslated
 
 log = logging.getLogger(__name__)
@@ -19,39 +19,20 @@ _LOCK = threading.Lock()
 _use_gpu = True
 _cat: CatTranslator | None = None
 _cat_broken = False  # it could not run: don't wait for it again on each sentence
+_argos_model: argos.ArgosTranslator | None = None
 
 
 class TranslationUnavailable(RuntimeError):
     pass
 
 
-def _argos():
-    try:
-        import argostranslate.package as package
-        import argostranslate.translate as translate
-    except ImportError as exc:
-        raise TranslationUnavailable(
-            "Offline translation is not installed. Run: pip install 'kanjilens[translate]'"
-        ) from exc
-    return package, translate
-
-
 def is_model_installed() -> bool:
-    try:
-        package, _ = _argos()
-    except TranslationUnavailable:
-        return False
-    return any(p.from_code == SOURCE and p.to_code == TARGET for p in package.get_installed_packages())
+    return argos.installed_folder() is not None
 
 
 def install_model() -> None:
-    """Download and install the ja->en model (~100 MB). Needs internet once."""
-    package, _ = _argos()
-    package.update_package_index()
-    candidates = [p for p in package.get_available_packages() if p.from_code == SOURCE and p.to_code == TARGET]
-    if not candidates:
-        raise TranslationUnavailable("no ja->en model found in the Argos package index")
-    package.install_from_path(candidates[0].download())
+    """Download and install Argos' ja->en model (~120 MB). Needs internet once."""
+    argos.install()
 
 
 def configure(use_gpu: bool) -> None:
@@ -117,7 +98,17 @@ def _with_argos(text: str) -> str:
             return ""  # CAT-Translate works, only not with this text
         if _cat_broken:
             raise TranslationUnavailable("CAT-Translate could not start (see kanjilens.log)")
-        _argos()  # says how to install it
         raise TranslationUnavailable("ja->en model missing. Run: kanjilens setup --translation")
-    _, translate_mod = _argos()
-    return translate_mod.translate(text, SOURCE, TARGET)
+    return _argos_translate(text)
+
+
+def _argos_translate(text: str) -> str:
+    global _argos_model
+    folder = argos.installed_folder()
+    if _argos_model is None or _argos_model.folder != folder:
+        _argos_model = argos.ArgosTranslator(folder)
+    try:
+        return _argos_model.translate(text)
+    except ImportError as exc:
+        raise TranslationUnavailable(
+            "Offline translation is not installed. Run: pip install 'kanjilens[translate]'") from exc

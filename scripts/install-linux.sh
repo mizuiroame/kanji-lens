@@ -23,9 +23,6 @@ echo ">> Creating virtual environment in $APP_DIR/venv"
 "$UV" venv --python "$PYTHON_VERSION" "$APP_DIR/venv"
 PY="$APP_DIR/venv/bin/python"
 
-echo ">> Installing CPU-only PyTorch (much smaller than the CUDA build)"
-"$UV" pip install --python "$PY" torch --index-url https://download.pytorch.org/whl/cpu
-
 EXTRAS="ocr"
 [ "$WITH_TRANSLATION" = "1" ] && EXTRAS="ocr,translate"
 echo ">> Installing KanjiLens [$EXTRAS]"
@@ -33,13 +30,10 @@ echo ">> Installing KanjiLens [$EXTRAS]"
 
 ln -sf "$APP_DIR/venv/bin/kanjilens" "$BIN_DIR/kanjilens"
 
-echo ">> Downloading dictionary + JLPT lists and building the database"
+echo ">> Building the dictionary and downloading the text reader (~450 MB, once)"
 SETUP_ARGS=()
 [ "$WITH_TRANSLATION" = "1" ] && SETUP_ARGS+=(--translation)
 "$BIN_DIR/kanjilens" setup "${SETUP_ARGS[@]}"
-
-echo ">> Pre-downloading the OCR model (~450 MB, one time)"
-"$PY" -c "from kanjilens.ocr import OcrEngine; OcrEngine().warm_up()"
 
 cp "$REPO_DIR/src/kanjilens/assets/kanjilens.png" "$APP_DIR/kanjilens.png"
 
