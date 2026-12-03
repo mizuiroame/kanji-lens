@@ -8,7 +8,7 @@ from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from PIL import Image
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
@@ -25,6 +25,7 @@ from ..text.grammar_notes import GrammarNote
 from . import detail_html, word_menu
 from .game_card_view import CardContent, GameCardView
 from .game_panel import GamePanel
+from .progress_panel import ProgressPanel
 from .hover_popup import HoverCard
 from .hover_session import snapshot
 from .panel_dock import PanelDock, Win32Game
@@ -102,6 +103,8 @@ class _CardHost:
 
 
 class PanelSession(QObject):
+    wordLookedUp = Signal(str, str, int)  # lemma, its sentence, where it starts: for Progress
+
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
         self.window = window
@@ -126,7 +129,11 @@ class PanelSession(QObject):
         self.study_panel.knowRequested.connect(window.learning.know_word)
         self.study_panel.removeRequested.connect(window.learning.stop_studying)
         self.study_panel.changed.connect(self._update_study_count)
-        self.panel = GamePanel(self.study_panel, s.panel_follow, s.translate_hotkey, s.panel_layout, s.panel_side)
+        self.progress_panel = ProgressPanel(ctx.progress, ctx.study, ctx.known, ctx.reader.jlpt_lists)
+        self.progress_panel.studyRequested.connect(window.study_suggested)
+        self.panel = GamePanel(self.study_panel, s.panel_follow, s.translate_hotkey, s.panel_layout, s.panel_side,
+                               progress=self.progress_panel)
+        self.panel.tabs.currentChanged.connect(lambda _: self.refresh_progress())
         self.dock = PanelDock(self.panel)
         self.dock.statusChanged.connect(lambda message: self.panel.set_status(message, DOCK_STATUS_MS))
         self.panel.layoutChosen.connect(self._set_layout)
@@ -169,6 +176,7 @@ class PanelSession(QObject):
             self.panel.show()
             self.study_panel.start()
             self.study_panel.refresh()
+            self.refresh_progress()
         self.panel.raise_()
         if not self.window.hover.active:
             self._start_hover()  # the main window makes way once a window is picked, see _on_hover_state
@@ -538,6 +546,13 @@ class PanelSession(QObject):
         self._waiting |= set(sorted(self.views, reverse=True)[:RETRANSLATE_NEWEST])
         self._stable.start()
 
+    def refresh_progress(self) -> None:
+        """Redrawn only while it can be seen: the panel open on its Progress tab.
+
+        Called by the main window when what is read, studied or known changes."""
+        if self.visible and self.panel.tabs.currentWidget() is self.progress_panel:
+            self.progress_panel.refresh()
+
     def _on_study_changed(self) -> None:
         if self.visible:
             self.study_panel.refresh()
@@ -582,7 +597,8 @@ class PanelSession(QObject):
         ctx = self.window.ctx
         word = analysis.words[index].word
         detail = ctx.reader.detail(word)
-        sentence, _ = word_context(analysis, index)
+        sentence, start = word_context(analysis, index)
+        self.wordLookedUp.emit(word.lemma, sentence, start)
         translation = self.window.translations.translation(sentence)
         self.word_card.show_word(detail_html.hover_html(detail, ctx.known.is_word_known(word.lemma)),
                                  list(analysis.words), index, translation, "")

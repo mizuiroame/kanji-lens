@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PIL import Image
-from PySide6.QtCore import QPoint, QRect, Qt, Signal
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -32,7 +32,9 @@ from ..annotate import word_at, word_spans
 from ..capture import screen
 from ..card_store import CardStore
 from ..config import Region, Settings
+from ..game_cards import word_context
 from ..known import KnownStore
+from ..progress import ProgressStore
 from ..reader import Reader, SentenceAnalysis
 from ..scene.layout import sentence_span, sentences
 from ..study import Context, StudyStore
@@ -50,6 +52,8 @@ from .learning import LearningActions
 from .live_session import LiveSession
 from .panel_session import PanelSession
 from .preferences import Preferences
+from .progress_panel import ProgressPanel
+from .progress_recorder import ProgressRecorder
 from .ruby_view import RubyView
 from .speaker import Speaker
 from .study_panel import StudyPanel
@@ -73,6 +77,7 @@ GAME_READER_HINT = "The text under the mouse appears here: click a word for its 
 LOG_TITLE, PICTURE_TITLE = "Read from the game", "Screenshot"
 BLOCKS = ("log", "reader", "source", "word", "sentence", "known", "study", "card")  # keys of Settings.text_percent
 MIN_READER_PT = 8
+PROGRESS_REFRESH_MS = 500  # the Progress tab redrawn at most this often while the game is read
 MAX_GRAMMAR_NOTES = 12  # the most useful of a long pasted text
 
 
@@ -84,6 +89,7 @@ class AppContext:
     settings: Settings
     study: StudyStore = field(default_factory=lambda: StudyStore(":memory:"))
     cards: CardStore = field(default_factory=lambda: CardStore(":memory:"))  # the game panel's, kept
+    progress: ProgressStore = field(default_factory=lambda: ProgressStore(":memory:"))  # what was read, looked up
 
 
 class MainWindow(QMainWindow):
@@ -128,6 +134,10 @@ class MainWindow(QMainWindow):
         self.panel = PanelSession(self)
         self.voice = GameVoice(self)
         self.learning.voice_for = self.voice.clip
+        self.progress = ProgressRecorder(self)
+        self._progress_refresh = QTimer(self, singleShot=True, interval=PROGRESS_REFRESH_MS,
+                                        timeout=self._refresh_progress)
+        self.progress.changed.connect(self._progress_refresh.start)
         self.speaker = Speaker(self)
         for study_panel in (self.study_panel, self.panel.study_panel):
             study_panel.sayRequested.connect(self.speaker.say)
@@ -249,10 +259,13 @@ class MainWindow(QMainWindow):
         self.study_panel.knowRequested.connect(self.learning.know_word)
         self.study_panel.removeRequested.connect(self.stop_studying)
         self.tabs.addTab(self.study_panel, "Study")
+        self.progress_panel = ProgressPanel(self.ctx.progress, self.ctx.study, self.ctx.known, self.ctx.reader.jlpt_lists)
+        self.progress_panel.studyRequested.connect(self.study_suggested)
+        self.tabs.addTab(self.progress_panel, "Progress")
         self.tabs.currentChanged.connect(self._on_tab)
         self._update_study_count()
         self._tab_blocks = ("word", "sentence", "known", "study")
-        self.tabs.setCornerWidget(SizeButtons("this tab", lambda d: self._step_text(self._tab_blocks[self.tabs.currentIndex()], d)))
+        self.tabs.setCornerWidget(SizeButtons("this tab", self._step_tab_text))
         self._register_text_blocks()
         for keys, direction in (("Ctrl+-", -1), ("Ctrl+=", +1), ("Ctrl++", +1)):
             QShortcut(QKeySequence(keys), self, activated=lambda d=direction: self.text_blocks.step(self.text_blocks.current(self.focusWidget()), d))
@@ -517,12 +530,25 @@ class MainWindow(QMainWindow):
     def _refresh_study(self) -> None:
         self.study_panel.refresh()
         self._update_study_count()
+        self._refresh_progress()  # coverage and suggestions follow Study and known words
 
     def _update_study_count(self) -> None:
         total = self.study_panel.total()
         self.tabs.setTabText(self.tabs.indexOf(self.study_panel), f"Study ({total})" if total else "Study")
 
+    def _step_tab_text(self, direction: int) -> None:
+        index = self.tabs.currentIndex()
+        if index < len(self._tab_blocks):  # Progress keeps its own sizes
+            self._step_text(self._tab_blocks[index], direction)
+
+    def study_suggested(self, lemma: str, sentence: str, start: int) -> None:
+        """A word looked up often, to Study with the sentence it was last looked up in."""
+        translation = self.translations.translation(sentence) if sentence else ""
+        self.start_studying(lemma, Context(sentence, start, translation or "", None))
+
     def _on_tab(self, index: int) -> None:
+        if self.tabs.widget(index) is self.progress_panel:
+            self.progress_panel.refresh()
         if self.tabs.widget(index) is self.study_panel:
             self.study_panel.refresh()
             self.study_panel.setFocus()  # the answer keys
@@ -545,6 +571,13 @@ class MainWindow(QMainWindow):
     def show_word(self, index: int) -> None:
         if self._render_word(index):
             self.tabs.setCurrentWidget(self.word_view)
+            sentence, start = word_context(self._analysis, index)
+            self.progress.looked_up(self._analysis.words[index].word.lemma, sentence, start)
+
+    def _refresh_progress(self) -> None:
+        if self.tabs.currentWidget() is self.progress_panel:
+            self.progress_panel.refresh()
+        self.panel.refresh_progress()
 
     def _render_word(self, index: int) -> bool:
         """Fill the Word tab without bringing it to the front."""

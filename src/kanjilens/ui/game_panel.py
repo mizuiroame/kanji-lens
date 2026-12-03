@@ -1,4 +1,4 @@
-"""The game panel window: the cards of the game's lines, Study, and the Translate button.
+"""The game panel window: the cards of the game's lines, Study, Progress, and the Translate button.
 
 Only shows and tells: PanelSession decides what happens."""
 
@@ -29,6 +29,7 @@ TITLE = "KanjiLens — game"
 EMPTY = "The lines of the game appear here as cards.\nPress Translate to read what is on screen now."
 TRANSLATIONS_TAB = "Translations"
 STUDY_TAB = "Study"
+PROGRESS_TAB = "Progress"
 MIN_HEIGHT = 360
 GREEN = "#3f9b62"
 GREEN_HOVER = "#4cae71"
@@ -59,7 +60,8 @@ class GamePanel(QWidget):
     clearRequested = Signal()
     closed = Signal()
 
-    def __init__(self, study: QWidget, follow: bool, hotkey: str, layout: str = "beside", side: str = "auto") -> None:
+    def __init__(self, study: QWidget, follow: bool, hotkey: str, layout: str = "beside", side: str = "auto",
+                 progress: QWidget | None = None) -> None:
         super().__init__(None, Qt.WindowType.Tool)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)  # the game keeps the keyboard
         self.setWindowTitle(TITLE)
@@ -86,6 +88,8 @@ class GamePanel(QWidget):
         self.tabs = QTabWidget()
         self.tabs.addTab(self.scroll, TRANSLATIONS_TAB)
         self.tabs.addTab(study, STUDY_TAB)
+        if progress is not None:
+            self.tabs.addTab(progress, PROGRESS_TAB)
         self.follow = QCheckBox("Follow the game", checked=follow,
                                 toolTip="A card for each new line; off: only when Translate is pressed")
         self.follow.toggled.connect(self.followChanged)

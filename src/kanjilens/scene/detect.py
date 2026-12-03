@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import threading
 from dataclasses import dataclass
+from statistics import median
 
 import numpy as np
 from PIL import Image
@@ -19,6 +20,7 @@ DET_THRESH = 0.2
 DET_BOX_THRESH = 0.3
 RUBY_RATIO = 0.62  # a box this much shorter than the line just below it is furigana
 RUBY_MAX_GAP = 0.6  # ...and sits within this * line height above it
+LINE_LIKE = 0.75  # ...but a box this tall next to the screen's usual line is a line, not furigana
 MERGE_GAP = 1.2  # same-row fragments closer than this * height are one line (moon, sparkles…)
 MERGE_OVERLAP = 0.6  # required vertical overlap ratio to be "same row"
 VERTICAL_RATIO = 1.5  # box taller than wide by this much = vertical writing
@@ -67,8 +69,8 @@ def _overlap(a0: int, a1: int, b0: int, b1: int) -> int:
     return max(0, min(a1, b1) - max(a0, b0))
 
 
-def is_ruby(candidate: Box, others: list[Box]) -> bool:
-    """Furigana: a small horizontal box sitting right above a taller line it overlaps."""
+def _sits_on_taller(candidate: Box, others: list[Box]) -> bool:
+    """Shaped like furigana: a small horizontal box right above a taller line it overlaps."""
     if candidate.vertical:
         return False
     for line in others:
@@ -80,6 +82,25 @@ def is_ruby(candidate: Box, others: list[Box]) -> bool:
         if -candidate.height <= gap <= line.height * RUBY_MAX_GAP and _overlap(candidate.x0, candidate.x1, line.x0, line.x1) > 0:
             return True
     return False
+
+
+def usual_line_height(boxes: list[Box]) -> float:
+    """The height of the screen's ordinary lines: the median of the horizontal boxes not shaped like furigana.
+
+    Furigana often comes in several pieces per line, so it is left out rather than outvoted."""
+    heights = [b.height for b in boxes if not b.vertical and not _sits_on_taller(b, boxes)]
+    return float(median(heights)) if heights else 0.0
+
+
+def is_ruby(candidate: Box, others: list[Box], usual: float | None = None) -> bool:
+    """Furigana: shaped like it, and not about as tall as the screen's usual line.
+
+    The detector sometimes joins a line with its own furigana, and the line above it then looks small
+    next to it. ``usual``: usual_line_height(others), when already known."""
+    if not _sits_on_taller(candidate, others):
+        return False
+    usual = usual_line_height(others) if usual is None else usual
+    return candidate.height < LINE_LIKE * usual
 
 
 def _same_row(a: Box, b: Box) -> bool:
@@ -115,7 +136,8 @@ def reading_order(boxes: list[Box]) -> list[Box]:
 def postprocess(raw: list[Box]) -> list[Box]:
     boxes = [b for b in raw if b.width >= MIN_SIDE_PX and b.height >= MIN_SIDE_PX]
     boxes = merge_fragments(boxes)
-    boxes = [b for b in boxes if not is_ruby(b, boxes)]
+    usual = usual_line_height(boxes)
+    boxes = [b for b in boxes if not is_ruby(b, boxes, usual)]
     return reading_order(boxes)
 
 

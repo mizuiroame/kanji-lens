@@ -437,6 +437,11 @@ class HoverSession(QObject):
             round(box.width / s), round(box.height / s),
         )
 
+    @property
+    def showing_word(self) -> bool:
+        """A word's card is up, and the mouse hasn't left it."""
+        return self._hovered is not None and self.card.isVisible() and not self._hide.isActive()
+
     def _schedule_hide(self) -> None:
         if self.card.isVisible() and not self._hide.isActive():
             self._hide.start()

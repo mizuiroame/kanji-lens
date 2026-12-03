@@ -52,6 +52,7 @@ class Reader:
         self._known = known
         self._dictionary = dictionary
         self._levels: dict[str, int | None] = {}
+        self._jlpt_lists: dict[int, set[str]] | None = None
         self.names = names or NameStore()
 
     def close(self) -> None:
@@ -76,6 +77,13 @@ class Reader:
         if lemma not in self._levels:
             self._levels[lemma] = self._dictionary.jlpt_level(lemma)
         return self._levels[lemma]
+
+    def jlpt_lists(self) -> dict[int, set[str]]:
+        """Every word of each JLPT level; empty without a dictionary. Read once."""
+        if self._jlpt_lists is None:
+            lists = getattr(self._dictionary, "jlpt_lists", None)  # a stand-in dictionary may not have them
+            self._jlpt_lists = lists() if lists is not None else {}
+        return self._jlpt_lists
 
     def entries(self, lemma: str) -> tuple[Entry, ...]:
         """Dictionary entries of a word given on its own."""

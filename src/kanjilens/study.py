@@ -151,6 +151,11 @@ def _starts(day: date) -> datetime:
     return datetime.combine(day, time(DAY_STARTS_HOUR)).astimezone(timezone.utc)
 
 
+def day_bounds(day: date) -> tuple[datetime, datetime]:
+    """When a (local) day of study begins and ends, in UTC; right across clock changes too."""
+    return _starts(day), _starts(day + timedelta(days=1))
+
+
 def short_interval(delta: timedelta) -> str:
     minutes = max(1, round(delta.total_seconds() / 60))
     if minutes < 60:
@@ -179,6 +184,7 @@ class StudyStore:
                     raise  # else another KanjiLens started at the same moment added it
         self._clock = clock
         self._fuzz = fuzz
+        self._learned: frozenset[str] | None = None
         self.set_retention(retention)
 
     @property
@@ -200,6 +206,7 @@ class StudyStore:
     # --- cards -------------------------------------------------------------
     def add(self, lemma: str, context: Context = Context(), was_known: bool = False) -> bool:
         """Start studying a word; False if it already was. Progress is never lost."""
+        self._learned = None
         lemma = lemma.strip()
         if not lemma:
             raise ValueError("lemma must not be empty")
@@ -241,6 +248,7 @@ class StudyStore:
 
     def remove(self, lemma: str) -> bool:
         """Forget the card; True if the word was a known one before it was marked to learn."""
+        self._learned = None
         row = self._conn.execute("SELECT was_known FROM study_cards WHERE lemma = ?", (lemma,)).fetchone()
         first = self._conn.execute("SELECT MIN(reviewed) FROM study_reviews WHERE lemma = ?", (lemma,)).fetchone()[0]
         today = day_start(self._clock()).timestamp()
@@ -261,6 +269,14 @@ class StudyStore:
         """The words marked to learn (not the known ones that come along), the oldest first."""
         rows = self._conn.execute("SELECT lemma FROM study_cards WHERE source = ? ORDER BY created", (MARKED,))
         return [row[0] for row in rows]
+
+    def learned_lemmas(self) -> set[str]:
+        """The words remembered well by now (stable for LEARNED_DAYS), as Anki's "mature". Kept until an answer
+        or a change of the cards, so asking often costs nothing."""
+        if self._learned is None:
+            rows = self._conn.execute(f"SELECT {_COLUMNS} FROM study_cards")
+            self._learned = frozenset(card.lemma for card in (StudyCard(*row) for row in rows) if card.learned)
+        return set(self._learned)
 
     def is_marked(self, lemma: str) -> bool:
         card = self.card(lemma)
@@ -337,6 +353,7 @@ class StudyStore:
         return {r: self._plain.review_card(card, r, now)[0].due - now for r in Rating}
 
     def review(self, lemma: str, rating: Rating, duration_ms: int | None = None) -> StudyCard:
+        self._learned = None
         now = self._clock()
         before = self.card(lemma)
         with self._conn:
@@ -381,6 +398,7 @@ class StudyStore:
 
     def undo(self, review_id: int) -> str | None:
         """Take back an answer (the last one of its word); returns the word, or None if it is gone."""
+        self._learned = None
         row = self._conn.execute("SELECT lemma, state_before FROM study_reviews WHERE id = ?", (review_id,)).fetchone()
         if row is None:
             return None

@@ -9,12 +9,13 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from .. import config, ipc, ocr, paths, translate
+from ..card_store import CardStore
 from ..dictionary.lookup import Dictionary, DictionaryUnavailable
 from ..hotkey import GlobalHotkeys, join_combo, split_combo
 from ..known import KnownStore
 from ..names import NameStore
+from ..progress import ProgressStore
 from ..reader import Reader
-from ..card_store import CardStore
 from ..study import StudyStore
 from ..text.tokenizer import default_tokenizer
 from . import first_run, theme
@@ -36,7 +37,7 @@ def build_context() -> AppContext:
     translate.configure(settings.use_gpu)
     study = StudyStore(paths.user_db(), retention=settings.study_retention)
     return AppContext(reader=reader, known=known, ocr=ocr.OcrEngine(settings.use_gpu), settings=settings, study=study,
-                      cards=CardStore(paths.user_db()))
+                      cards=CardStore(paths.user_db()), progress=ProgressStore(paths.user_db()))
 
 
 APP_ID = "Mizuiro.KanjiLens"

@@ -102,6 +102,13 @@ class Dictionary:
             entries.sort(key=lambda pair: (-pair[0], not pair[1].usually_kana))
         return [entry for _, entry in entries[:limit]]
 
+    def jlpt_lists(self) -> dict[int, set[str]]:
+        """Every word of each JLPT level (5..1)."""
+        lists: dict[int, set[str]] = {}
+        for expression, level in self._conn.execute("SELECT expression, level FROM jlpt"):
+            lists.setdefault(level, set()).add(expression)
+        return lists
+
     def jlpt_level(self, lemma: str, reading: str | None = None) -> int | None:
         """JLPT level 5..1, or None. Kana-only lemmas match on reading too."""
         hira = to_hiragana(reading) if reading else None

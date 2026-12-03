@@ -17,6 +17,20 @@ def test_furigana_above_a_line_is_dropped():
     assert postprocess([line, ruby, far_small]) == [far_small, line]
 
 
+def test_a_line_of_text_above_a_line_that_swallowed_its_furigana_is_kept():
+    # Famicom Detective Club in Eden: the detector joined row 3 with its furigana (80 px tall);
+    # row 2 (46 px) then looked like furigana sitting on it and the whole line was lost.
+    rows = [Box(902, 155, 1804, 214), Box(911, 253, 1799, 299), Box(938, 316, 1793, 396), Box(903, 425, 1804, 483)]
+    ruby = [Box(905, 138, 1100, 160), Box(1010, 230, 1350, 250), Box(1010, 407, 1100, 430)]
+    assert postprocess(rows + ruby) == rows
+
+
+def test_furigana_in_several_pieces_over_one_line_is_dropped():
+    line = Box(100, 120, 900, 170)
+    ruby = [Box(x, 97, x + 60, 117) for x in (120, 300, 480, 660)]  # one piece per word: too far apart to merge
+    assert postprocess([line, *ruby]) == [line]
+
+
 def test_same_row_fragments_merge():
     parts = [Box(100, 100, 500, 160), Box(520, 102, 560, 158), Box(570, 100, 900, 160)]
     assert merge_fragments(parts) == [Box(100, 100, 900, 160)]
