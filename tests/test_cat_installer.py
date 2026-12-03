@@ -4,6 +4,7 @@ import pytest
 
 from kanjilens import cat_download, cat_translate, translate
 from kanjilens.cat_download import LARGE, DownloadCancelled
+from kanjilens.translate import Translated
 
 from .test_hover import qapp, window  # noqa: F401 (fixtures)
 
@@ -107,9 +108,9 @@ def test_translation_under_way_when_the_new_translator_comes(window, monkeypatch
     window._bg = Jobs()
     assert window.hover._translation_text("猫。") == "translating…"
     window.translations.forget()
-    window._bg.waiting[0][1]("from the old one")
+    window._bg.waiting[0][1](Translated("from the old one", "", ""))
     assert window.translations.translation("猫。") == "" and len(window._bg.waiting) == 2
-    window._bg.waiting[1][1]("from the new one")
+    window._bg.waiting[1][1](Translated("from the new one", "", ""))
     assert window.translations.translation("猫。") == "from the new one"
 
 

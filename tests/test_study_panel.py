@@ -13,6 +13,7 @@ from kanjilens import config
 from kanjilens.config import Settings
 from kanjilens.scene.layout import Scene
 from kanjilens.study import LEARNED_DAYS, Context, Rating
+from kanjilens.translate import Translated
 from kanjilens.ui.hover_session import SNAPSHOT_PX, snapshot
 from kanjilens.ui.study_panel import IMAGE_URL, PictureDialog, front_html
 
@@ -130,7 +131,7 @@ def test_translation_that_comes_later_is_added_to_the_card(window, monkeypatch):
     assert len(jobs) == 1 and window.ctx.study.card("行く").translation == ""
     panel = window.study_panel
     panel.reveal()
-    jobs[0][1]("I want to go.")
+    jobs[0][1](Translated("I want to go.", "", ""))
     assert window.ctx.study.card("行く").translation == window.ctx.study.card("日本").translation == "I want to go."
     assert "I want to go." in panel.view.toPlainText()  # on the card on screen too
 
@@ -143,7 +144,7 @@ def test_translation_of_an_earlier_text_does_not_land_on_the_next(window, monkey
     window.show_text(TEXT)
     window.translate_sentence()
     window.show_text("映画を見た。")
-    jobs[0][1]("I want to go.")
+    jobs[0][1](Translated("I want to go.", "", ""))
     assert window._analysis.translation is None
     assert window.ctx.study.card("映画").translation == ""
     assert window.ctx.study.card("行く").translation == "I want to go."
@@ -153,7 +154,7 @@ def test_failed_translation_is_not_saved(window, monkeypatch):  # noqa: F811
     jobs = []
     monkeypatch.setattr(window.background, "run", lambda *job: jobs.append(job))
     window.start_studying("行く", Context(TEXT, TEXT.index("行")))
-    jobs[0][1]("")
+    jobs[0][1](Translated("", "", ""))
     assert window.ctx.study.card("行く").translation == "" == window.translations.translation(TEXT)
 
 

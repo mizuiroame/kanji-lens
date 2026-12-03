@@ -3,6 +3,7 @@
 import pytest
 
 from kanjilens.scene.layout import sentences
+from kanjilens.translate import Translated
 from kanjilens.ui import main_window
 
 from .test_hover import TEXT, FakeTarget, point_at, qapp, settle, window  # noqa: F401 (fixtures)
@@ -46,9 +47,9 @@ def test_whole_text_is_translated_without_being_asked(window, jobs):  # noqa: F8
     open_tab(window)
     window.show_text(TWO)
     assert "translating…" in shown(window) and not window.translate_button.isVisible()
-    jobs[0][0]("I saw a film.")
+    jobs[0][0](Translated("I saw a film.", "", ""))
     assert "I saw a film." not in shown(window)  # not in pieces
-    jobs[1][0]("I want to go to Japan.")
+    jobs[1][0](Translated("I want to go to Japan.", "", ""))
     assert "I saw a film. I want to go to Japan." in shown(window)
     assert shown(window).index("I saw a film.") < shown(window).index("WORD BY WORD")
     assert not window.translate_button.isVisible()
@@ -66,7 +67,8 @@ def test_translation_of_the_hover_card_is_used_again(window, monkeypatch):  # no
     window.hover.start(FakeTarget())
     settle(window)
     point_at(monkeypatch, window, TEXT.index("行"))
-    monkeypatch.setattr("kanjilens.translate.translate", lambda text, spelled_out="": pytest.fail("it was translated already"))
+    monkeypatch.setattr("kanjilens.translate.translate_with_engine",
+                        lambda text, spelled_out="": pytest.fail("it was translated already"))
     open_tab(window)
     assert "I want to go to Japan." in shown(window)
 
@@ -75,9 +77,9 @@ def test_changing_text_before_the_translation_comes(window, jobs):  # noqa: F811
     open_tab(window)
     window.show_text("映画を見た。")
     window.show_text(TEXT)
-    jobs[0][0]("I saw a film.")
+    jobs[0][0](Translated("I saw a film.", "", ""))
     assert "I saw a film." not in shown(window) and "translating…" in shown(window)
-    jobs[1][0]("I want to go to Japan.")
+    jobs[1][0](Translated("I want to go to Japan.", "", ""))
     assert "I want to go to Japan." in shown(window)
     window.show_text("映画を見た。")
     assert "I saw a film." in shown(window) and len(jobs) == 2  # it wasn't wasted
@@ -86,7 +88,7 @@ def test_changing_text_before_the_translation_comes(window, jobs):  # noqa: F811
 def test_marking_a_word_as_known_keeps_the_translation(window, jobs):  # noqa: F811
     open_tab(window)
     window.show_text(TEXT)
-    jobs[0][0]("I want to go to Japan.")
+    jobs[0][0](Translated("I want to go to Japan.", "", ""))
     window.learning.know_word("行く")
     assert "I want to go to Japan." in shown(window)
 
@@ -97,7 +99,7 @@ def test_failure_offers_to_try_again(window, jobs):  # noqa: F811
     jobs[0][1]("it broke")
     assert window.translate_button.isVisible() and "translating…" not in shown(window)
     window.translate_button.click()
-    jobs[1][0]("I want to go to Japan.")
+    jobs[1][0](Translated("I want to go to Japan.", "", ""))
     assert "I want to go to Japan." in shown(window)
 
 
@@ -111,7 +113,7 @@ def test_without_any_translator_it_says_how_to_get_one(window, jobs):  # noqa: F
 def test_empty_translation_is_told(window, jobs):  # noqa: F811
     open_tab(window)
     window.show_text(TEXT)
-    jobs[0][0]("")
+    jobs[0][0](Translated("", "", ""))
     assert "(no translation)" in shown(window)
 
 
@@ -134,8 +136,8 @@ def test_very_long_text_waits_for_the_button(window, jobs, monkeypatch):  # noqa
 def test_new_translator_translates_it_again(window, jobs):  # noqa: F811
     open_tab(window)
     window.show_text(TEXT)
-    jobs[0][0]("from the old one")
+    jobs[0][0](Translated("from the old one", "", ""))
     window._translate_again()
     assert "from the old one" not in shown(window) and len(jobs) == 2
-    jobs[1][0]("from the new one")
+    jobs[1][0](Translated("from the new one", "", ""))
     assert "from the new one" in shown(window)

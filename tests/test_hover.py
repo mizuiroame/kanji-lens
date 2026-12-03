@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 from kanjilens.config import Settings
 from kanjilens.reader import Reader
 from kanjilens.scene.detect import Box
+from kanjilens.translate import Translated
 from kanjilens.ui.main_window import AppContext, MainWindow
 from kanjilens.ui.targets import physical_to_logical
 from kanjilens.capture.windows import Rect, parse_geometry
@@ -62,7 +63,8 @@ def qapp():
 @pytest.fixture
 def window(qapp, tokenizer, known, dictionary, monkeypatch):
     monkeypatch.setattr("kanjilens.config.save", lambda settings, path=None: None)
-    monkeypatch.setattr("kanjilens.translate.translate", lambda text, spelled_out="": "I want to go to Japan.")
+    monkeypatch.setattr("kanjilens.translate.translate_with_engine",
+                        lambda text, spelled_out="": Translated("I want to go to Japan.", "", text))
     monkeypatch.setattr("kanjilens.translate.warm_up", lambda: None)
     win = MainWindow(AppContext(Reader(tokenizer, known, dictionary), known, LineOcr(), Settings(watch_screenshots=False)))
     win.hover.tracker._detector = FakeDetector([LINE])
@@ -202,9 +204,9 @@ def test_late_translation_does_not_land_on_another_sentence(window, monkeypatch)
     window.hover.card.show()
     assert window.hover._translation_text("文一。") == "translating…"
     assert window.hover._translation_text("文二。") == "translating…"  # mouse moved on
-    jobs[0][1]("Sentence one.")  # first result arrives late
+    jobs[0][1](Translated("Sentence one.", "", ""))  # first result arrives late
     assert window.hover.card.translation.text() != "Sentence one."
-    jobs[1][1]("Sentence two.")
+    jobs[1][1](Translated("Sentence two.", "", ""))
     assert window.hover.card.translation.text() == "Sentence two."
     assert window.hover._translation_text("文一。") == "Sentence one."  # cached for later
 

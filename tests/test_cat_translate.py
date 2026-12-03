@@ -293,6 +293,7 @@ class FakeCat:
 
     def __init__(self, model, use_gpu):
         FakeCat.made += 1
+        self.model = model
         self.loaded = False
 
     def load(self):
@@ -360,6 +361,28 @@ def test_without_argos_a_text_cat_cannot_translate_is_not_an_error(both, monkeyp
     FakeCat.error = RuntimeError("missing library")
     with pytest.raises(translate.TranslationUnavailable, match="could not start"):
         translate.translate("猫。")
+
+
+def test_each_translation_says_which_translator_made_it_and_from_what(both, monkeypatch):
+    cat = f"cat:{SMALL.name}"
+    assert translate.engine_for("綾城さん。", lambda: "アヤシロさん。") == (cat, "アヤシロさん。")
+    assert translate.translate_with_engine("綾城さん。", "アヤシロさん。") == ("from CAT", cat, "アヤシロさん。")
+    FakeCat.error = NotTranslated("no")  # Argos stands in: not to be filed as CAT's
+    assert translate.translate_with_engine("猫。") == ("from Argos", "argos", "猫。")
+    monkeypatch.setattr(translate, "is_model_installed", lambda: False)
+    assert translate.translate_with_engine("猫。") == ("", "", "猫。")
+    monkeypatch.setattr(cat_download, "installed", lambda: None)
+    assert translate.engine_for("猫。") is None
+    monkeypatch.setattr(translate, "is_model_installed", lambda: True)
+    assert translate.engine_for("猫。", lambda: pytest.fail("Argos gets the text as it is")) == ("argos", "猫。")
+    assert translate.engine_for("  ") is None
+
+
+def test_a_model_installed_meanwhile_is_used_and_named_right(both, monkeypatch):
+    assert translate.translate_with_engine("猫。").engine == f"cat:{SMALL.name}"
+    monkeypatch.setattr(cat_download, "installed", lambda: LARGE)  # before reset() has run
+    made = translate.translate_with_engine("猫。")
+    assert made.engine == f"cat:{LARGE.name}" and translate._cat.model is LARGE
 
 
 def test_loaded_ahead_and_only_once(both):

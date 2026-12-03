@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
+from typing import NamedTuple
 
 from . import argos, cat_download
 from .cat_translate import CatTranslator, NotTranslated
@@ -64,26 +66,56 @@ def warm_up() -> None:
             _cat = None
 
 
-def translate(text: str, spelled_out: str = "") -> str:
-    """``spelled_out`` is the text with the names as they are read, which CAT-Translate needs."""
+class Translated(NamedTuple):
+    text: str
+    engine: str  # who made it (``cat:<model>`` or ``argos``); "" when nobody did
+    source: str  # the text that translator was given
+
+
+def engine_for(text: str, spell_out: Callable[[], str] = lambda: "") -> tuple[str, str] | None:
+    """(the translator that would go first, the text it would get), or None when there is none.
+
+    Where a kept translation is looked for before asking for a new one. ``spell_out()`` gives the text with
+    the names as they are read; it is only asked for when CAT-Translate would get it."""
     text = text.strip()
     if not text:
-        return ""
+        return None
+    model = None if _cat_broken else cat_download.installed()
+    if model is not None:
+        return f"cat:{model.name}", spell_out().strip() or text
+    return ("argos", text) if is_model_installed() else None
+
+
+def translate(text: str, spelled_out: str = "") -> str:
+    """``spelled_out`` is the text with the names as they are read, which CAT-Translate needs."""
+    return translate_with_engine(text, spelled_out).text
+
+
+def translate_with_engine(text: str, spelled_out: str = "") -> Translated:
+    """translate(), and which translator made it from what: so it can be kept for that translator."""
+    text = text.strip()
+    if not text:
+        return Translated("", "", "")
     with _LOCK:
-        translated = _with_cat(spelled_out.strip() or text)
-        return _with_argos(text) if translated is None else translated
+        cat_source = spelled_out.strip() or text
+        done = _with_cat(cat_source)
+        if done is not None:
+            translated, model = done
+            return Translated(translated, f"cat:{model}", cat_source)
+        translated = _with_argos(text)
+        return Translated(translated, "argos" if translated else "", text)
 
 
-def _with_cat(text: str) -> str | None:
-    """None when it isn't installed or could not translate this."""
+def _with_cat(text: str) -> tuple[str, str] | None:
+    """(the translation, the model's name); None when it isn't installed or could not translate this."""
     global _cat, _cat_broken
     model = None if _cat_broken else cat_download.installed()
     if model is None:
         return None
     try:
-        if _cat is None:
+        if _cat is None or _cat.model != model:  # another one was installed meanwhile
             _cat = CatTranslator(model, _use_gpu)
-        return _cat.translate(text)
+        return _cat.translate(text), _cat.model.name
     except NotTranslated as exc:
         log.info("%s", exc)
     except Exception:  # noqa: BLE001 - whatever it is, there is another translator

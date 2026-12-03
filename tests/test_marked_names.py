@@ -8,6 +8,7 @@ from kanjilens.annotate import to_bracket_text
 from kanjilens.names import MAX_NAME_CHARS, NameStore, candidates, to_reading
 from kanjilens.reader import Reader
 from kanjilens.text.tokenizer import Token
+from kanjilens.translate import Translated
 from kanjilens.ui import learning, word_menu
 from kanjilens.ui.name_dialog import NOT_IN_TEXT, NameDialog
 
@@ -155,7 +156,7 @@ def choose(window, index, start):  # noqa: F811
 def test_marking_and_forgetting_from_the_menu(window, jobs, monkeypatch):  # noqa: F811
     open_tab(window)
     window.show_text(TEXT)
-    jobs[0][0]("I want to go to Japan.")
+    jobs[0][0](Translated("I want to go to Japan.", "", ""))
     answer(monkeypatch, "日本", "hinomoto")
     choose(window, 0, "It's a name")
     assert "日本[ひのもと]" in to_bracket_text(list(window.current_analysis().words))
@@ -228,5 +229,5 @@ def test_failure_from_before_marking_a_name_is_ignored(window, jobs, monkeypatch
     window.ask_name(TEXT, 0)
     jobs[0][1]("ja->en model missing")
     assert "translating…" in shown(window) and len(jobs) == 2
-    jobs[1][0]("I want to go to Hinomoto.")
+    jobs[1][0](Translated("I want to go to Hinomoto.", "", ""))
     assert "I want to go to Hinomoto." in shown(window)

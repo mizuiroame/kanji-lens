@@ -7,6 +7,7 @@ then reads *what* it says. Geometry post-processing is pure and unit-tested.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from dataclasses import dataclass
@@ -14,6 +15,10 @@ from statistics import median
 
 import numpy as np
 from PIL import Image
+
+from ..reader_onnx import CPU, DML, make_session
+
+log = logging.getLogger(__name__)
 
 DETECT_LONG_SIDE = 1280  # downscale big frames: 0.1-0.2 s per frame on CPU
 DET_THRESH = 0.2
@@ -25,6 +30,7 @@ MERGE_GAP = 1.2  # same-row fragments closer than this * height are one line (mo
 MERGE_OVERLAP = 0.6  # required vertical overlap ratio to be "same row"
 VERTICAL_RATIO = 1.5  # box taller than wide by this much = vertical writing
 MIN_SIDE_PX = 8
+WARM_UP_SIDE = 64  # the picture detected once ahead of the game
 
 
 class DetectorUnavailable(RuntimeError):
@@ -142,37 +148,95 @@ def postprocess(raw: list[Box]) -> list[Box]:
 
 
 class TextDetector:
-    """Thread-safe lazy wrapper around the ONNX DB detector."""
+    """Thread-safe lazy wrapper around the ONNX DB detector.
 
-    def __init__(self) -> None:
+    On the graphics card (DirectML) when it can be: about 2.5x faster than the CPU (48 ms against 123 ms a
+    frame, measured on a 2000x1150 game), the same boxes. If the card fails while playing, the CPU goes on."""
+
+    def __init__(self, use_gpu: bool = False, runtime=None, make_db=None) -> None:
+        """``runtime``: onnxruntime, ``make_db()``: (rapidocr's detector, its model file); stand-ins in tests."""
+        self._use_gpu = use_gpu
+        self._runtime = runtime
+        self._make_db = make_db or _rapidocr_db
         self._model = None
+        self._path = ""
+        self.on_gpu = False
         self._lock = threading.Lock()
 
     def _ensure(self):
         with self._lock:
             if self._model is None:
-                try:
-                    import rapidocr_onnxruntime as rapid
-                    from rapidocr_onnxruntime.ch_ppocr_v3_det.text_detect import TextDetector as DB
-                except ImportError as exc:
-                    raise DetectorUnavailable("Text detection is not installed. Run: pip install 'kanjilens[ocr]'") from exc
-                model = os.path.join(os.path.dirname(rapid.__file__), "models", "ch_PP-OCRv3_det_infer.onnx")
-                self._model = DB(
-                    dict(model_path=model, use_cuda=False, limit_side_len=DETECT_LONG_SIDE, limit_type="max",
-                         thresh=DET_THRESH, box_thresh=DET_BOX_THRESH)
-                )
+                self._model, self._path = self._make_db()
+                if self._use_gpu:
+                    self.on_gpu = self._to_directml()
+                log.info("text detector running on %s", "the graphics card (DirectML)" if self.on_gpu else "CPU")
             return self._model
 
+    def _ort(self):
+        if self._runtime is None:
+            import onnxruntime
+            self._runtime = onnxruntime
+        return self._runtime
+
+    def _to_directml(self) -> bool:
+        ort = self._ort()
+        if DML not in ort.get_available_providers():
+            return False  # rapidocr's own CPU session stays
+        try:
+            session = make_session(ort, self._path, [DML, CPU])
+        except Exception:  # the CPU session it has works
+            log.exception("the text detector could not use the graphics card")
+            return False
+        if DML not in session.get_providers():
+            return False
+        self._model.infer.session = session
+        return True
+
     def warm_up(self) -> None:
+        """Loaded, and tried once: a graphics card that fails is known before the game's first frame."""
         self._ensure()
+        self.detect(Image.new("RGB", (WARM_UP_SIDE, WARM_UP_SIDE)))
 
     def detect(self, image: Image.Image) -> list[Box]:
         model = self._ensure()
         bgr = np.ascontiguousarray(np.asarray(image.convert("RGB"))[:, :, ::-1])
         with self._lock:
-            polygons, _ = model(bgr)
+            try:
+                polygons, _ = model(bgr)
+            except Exception as exc:
+                if not self.on_gpu:
+                    raise
+                polygons = self._on_cpu(model, bgr, exc)
         raw = []
         for poly in polygons if polygons is not None else []:
             xs, ys = poly[:, 0], poly[:, 1]
             raw.append(Box(int(xs.min()), int(ys.min()), int(np.ceil(xs.max())), int(np.ceil(ys.max()))))
         return postprocess(raw)
+
+
+    def _on_cpu(self, model, bgr: np.ndarray, gpu_error: Exception):
+        """The frame the graphics card failed, tried on the CPU, which stays if it works.
+
+        If the CPU fails too, the card wasn't the trouble: it is kept, and the error raised."""
+        gpu_session = model.infer.session
+        try:
+            model.infer.session = make_session(self._ort(), self._path, [CPU])
+            polygons, _ = model(bgr)
+        except Exception:
+            model.infer.session = gpu_session
+            raise
+        log.warning("the graphics card failed detecting text: going on with the CPU", exc_info=gpu_error)
+        self.on_gpu = False
+        return polygons
+
+
+def _rapidocr_db():
+    try:
+        import rapidocr_onnxruntime as rapid
+        from rapidocr_onnxruntime.ch_ppocr_v3_det.text_detect import TextDetector as DB
+    except ImportError as exc:
+        raise DetectorUnavailable("Text detection is not installed. Run: pip install 'kanjilens[ocr]'") from exc
+    model = os.path.join(os.path.dirname(rapid.__file__), "models", "ch_PP-OCRv3_det_infer.onnx")
+    db = DB(dict(model_path=model, use_cuda=False, limit_side_len=DETECT_LONG_SIDE, limit_type="max",
+                 thresh=DET_THRESH, box_thresh=DET_BOX_THRESH))
+    return db, model

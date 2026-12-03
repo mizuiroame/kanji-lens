@@ -39,6 +39,7 @@ from ..reader import Reader, SentenceAnalysis
 from ..scene.layout import sentence_span, sentences
 from ..study import Context, StudyStore
 from ..text.chars import is_japanese
+from ..translation_store import TranslationStore
 from . import detail_html, theme, word_menu
 from .anki_export import AnkiExport
 from .capture_flow import CaptureFlow
@@ -90,6 +91,7 @@ class AppContext:
     study: StudyStore = field(default_factory=lambda: StudyStore(":memory:"))
     cards: CardStore = field(default_factory=lambda: CardStore(":memory:"))  # the game panel's, kept
     progress: ProgressStore = field(default_factory=lambda: ProgressStore(":memory:"))  # what was read, looked up
+    translations: TranslationStore = field(default_factory=lambda: TranslationStore(":memory:"))  # kept between sessions
 
 
 class MainWindow(QMainWindow):
@@ -107,7 +109,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.ctx = ctx
         self._bg = Background()
-        self.translations = TranslationService(lambda: self._bg, ctx.reader.names_spelled_out, self)
+        self.translations = TranslationService(lambda: self._bg, ctx.reader.names_spelled_out, self, ctx.translations)
         self.translations.translated.connect(self.on_translated)
         self.translations.failed.connect(self.on_translation_failed)
         self.learning = LearningActions(ctx.known, ctx.study, ctx.reader.names, self.translations, self.status, self)

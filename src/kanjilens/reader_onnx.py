@@ -45,7 +45,8 @@ def pixels(images: Sequence[Image.Image]) -> np.ndarray:
     return out
 
 
-def _session(ort, path: Path, providers: list[str]):
+def make_session(ort, path: Path | str, providers: list[str]):
+    """An ONNX Runtime session on these providers, set up as DirectML needs it when it is one of them."""
     options = ort.SessionOptions()
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")  # idle threads must not spin
     if DML in providers:  # what DirectML requires
@@ -64,10 +65,10 @@ class OnnxReader:
         gpu = use_gpu and DML in runtime.get_available_providers()
         if use_gpu and not gpu and sys.platform == "win32":
             log.warning("ONNX Runtime without DirectML: reading on the CPU (install onnxruntime-directml)")
-        self.encoder = _session(runtime, folder / ENCODER, [DML, CPU] if gpu else [CPU])
+        self.encoder = make_session(runtime, folder / ENCODER, [DML, CPU] if gpu else [CPU])
         self.on_gpu = gpu and DML in self.encoder.get_providers()
-        self.cross = _session(runtime, folder / CROSS, [CPU])
-        self.step = _session(runtime, folder / STEP, [CPU])
+        self.cross = make_session(runtime, folder / CROSS, [CPU])
+        self.step = make_session(runtime, folder / STEP, [CPU])
 
     @property
     def device(self) -> str:
@@ -75,7 +76,7 @@ class OnnxReader:
 
     def use_cpu(self) -> None:
         """After an error of the graphics card. If even the CPU session can't be made, that error is raised."""
-        encoder = _session(self._ort, self._folder / ENCODER, [CPU])
+        encoder = make_session(self._ort, self._folder / ENCODER, [CPU])
         self.encoder, self.on_gpu = encoder, False
 
     def recognize(self, images: Sequence[Image.Image]) -> list[str]:

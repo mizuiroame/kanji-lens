@@ -18,6 +18,7 @@ from ..progress import ProgressStore
 from ..reader import Reader
 from ..study import StudyStore
 from ..text.tokenizer import default_tokenizer
+from ..translation_store import TranslationStore
 from . import first_run, theme
 from .game_panel import hotkey_text
 from .main_window import AppContext, MainWindow
@@ -37,7 +38,8 @@ def build_context() -> AppContext:
     translate.configure(settings.use_gpu)
     study = StudyStore(paths.user_db(), retention=settings.study_retention)
     return AppContext(reader=reader, known=known, ocr=ocr.OcrEngine(settings.use_gpu), settings=settings, study=study,
-                      cards=CardStore(paths.user_db()), progress=ProgressStore(paths.user_db()))
+                      cards=CardStore(paths.user_db()), progress=ProgressStore(paths.user_db()),
+                      translations=TranslationStore(paths.user_db()))
 
 
 APP_ID = "Mizuiro.KanjiLens"

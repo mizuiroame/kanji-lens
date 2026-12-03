@@ -97,7 +97,7 @@ class HoverSession(QObject):
     def __init__(self, window: "MainWindow", detector: TextDetector | None = None) -> None:
         super().__init__(window)
         self.window = window
-        self.detector = detector or TextDetector()
+        self.detector = detector or TextDetector(use_gpu=window.ctx.settings.use_gpu)
         self.translations = window.translations
         self.translations.translated.connect(self._on_translated)
         self.translations.failed.connect(self._show_translation)
