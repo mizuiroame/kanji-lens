@@ -104,12 +104,16 @@ def hotkey_problems(combos: dict[str, str], changed: Iterable[str] | None = None
 class ChordState:
     """Edge detection: fire once per press, not on every poll while held."""
 
-    def __init__(self, chord: Chord) -> None:
+    def __init__(self, chord: Chord, is_pressed: Callable[[int], bool] | None = None) -> None:
         self.chord = chord
-        self._down = False
+        # Bound again while its keys are still held (just saved in Settings): that press isn't a new one.
+        self._down = is_pressed is not None and self._held(is_pressed)
+
+    def _held(self, is_pressed: Callable[[int], bool]) -> bool:
+        return is_pressed(self.chord.key) and all(is_pressed(m) for m in self.chord.modifiers)
 
     def update(self, is_pressed: Callable[[int], bool]) -> bool:
-        down = is_pressed(self.chord.key) and all(is_pressed(m) for m in self.chord.modifiers)
+        down = self._held(is_pressed)
         fired = down and not self._down
         self._down = down
         return fired
@@ -139,7 +143,7 @@ class GlobalHotkeys:
 
         for combo, callback in self._bindings.items():
             try:
-                self._states.append((ChordState(parse_combo(combo)), callback))
+                self._states.append((ChordState(parse_combo(combo), is_pressed), callback))
             except ValueError as exc:
                 log.warning("ignoring hotkey: %s", exc)
         if not self._states:

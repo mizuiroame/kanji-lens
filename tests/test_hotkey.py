@@ -56,3 +56,13 @@ def test_real_ctrl_alt_k_is_detected_on_windows():
         controller.release("k")
     hotkeys.stop()
     assert fired == ["k"]
+
+
+def test_a_hotkey_held_while_it_is_bound_does_not_fire_until_pressed_again():
+    from kanjilens.hotkey import ChordState, parse_combo
+
+    held = {0x11, 0x12, ord("K")}
+    state = ChordState(parse_combo("<ctrl>+<alt>+k"), held.__contains__)  # bound again while still held
+    assert not state.update(held.__contains__)
+    assert not state.update(set().__contains__)  # let go
+    assert state.update(held.__contains__)  # pressed again: fires

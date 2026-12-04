@@ -31,7 +31,7 @@ def installer(window, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(update_install.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     monkeypatch.setattr(updater, "install_dir", lambda: tmp_path / "KanjiLens")
     monkeypatch.setattr(updater, "can_replace", lambda target: True)
-    monkeypatch.setattr(updater, "download", lambda asset, folder, progress: folder / asset.name)
+    monkeypatch.setattr(updater, "download", lambda asset, folder, progress, cancelled: folder / asset.name)
     monkeypatch.setattr(updater, "unpack", lambda zipped, target: tmp_path / ".KanjiLens-update")
     monkeypatch.setattr(updater, "launch_swap", lambda staged, target: swapped.append((staged, target)))
     inst = UpdateInstaller(window, background=Now(), quit_app=lambda: quit_.append(1), quit_delay_ms=0)
@@ -66,7 +66,7 @@ def test_a_protected_folder_opens_the_page_and_says_why(installer, monkeypatch, 
 
 
 def test_a_failed_download_keeps_this_version_and_says_so(installer, monkeypatch, window):  # noqa: F811
-    def broken(asset, folder, progress):
+    def broken(asset, folder, progress, cancelled):
         raise UpdateError("the download is not the file the release published")
 
     monkeypatch.setattr(updater, "download", broken)
@@ -74,3 +74,29 @@ def test_a_failed_download_keeps_this_version_and_says_so(installer, monkeypatch
     assert not installer.swapped and not installer.quit_
     assert "Could not update" in window.statusBar().currentMessage()
     assert not installer.busy  # it can be tried again
+
+
+def test_closing_kanjilens_stops_the_download_and_installs_nothing(installer, monkeypatch):
+    seen = []
+
+    def download(asset, folder, progress, cancelled):
+        installer.cancel()  # KanjiLens closes while it downloads
+        seen.append(cancelled())
+        raise UpdateError("stopped: KanjiLens closed")
+
+    monkeypatch.setattr(updater, "download", download)
+    installer.offer(RELEASE, ask=lambda release: INSTALL)
+    assert seen == [True] and not installer.swapped and not installer.quit_
+
+
+def test_closing_while_it_unpacks_does_not_reopen_kanjilens(installer, monkeypatch, tmp_path):
+    staged = tmp_path / ".KanjiLens-update-x"
+
+    def unpack(zipped, target):
+        staged.mkdir()
+        installer.cancel()
+        return staged
+
+    monkeypatch.setattr(updater, "unpack", unpack)
+    installer.offer(RELEASE, ask=lambda release: INSTALL)
+    assert not installer.swapped and not installer.quit_ and not staged.exists()

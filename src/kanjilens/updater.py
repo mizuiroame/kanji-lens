@@ -58,7 +58,8 @@ def install_dir() -> Path | None:
 
 
 def download(asset: Asset, folder: Path, opener=urllib.request.urlopen,
-             progress: Callable[[int], None] = lambda done: None) -> Path:
+             progress: Callable[[int], None] = lambda done: None,
+             cancelled: Callable[[], bool] = lambda: False) -> Path:
     """The zip, in ``folder``; UpdateError (and nothing left) if it isn't what the release published."""
     path = folder / asset.name
     digest, done = hashlib.sha256(), 0
@@ -69,6 +70,8 @@ def download(asset: Asset, folder: Path, opener=urllib.request.urlopen,
             if not final.startswith("https://"):
                 raise UpdateError("the download was sent away from HTTPS")
             while chunk := response.read(CHUNK):
+                if cancelled():
+                    raise UpdateError("stopped: KanjiLens closed")
                 done += len(chunk)
                 if done > asset.size:
                     raise UpdateError("the download is larger than the release says")

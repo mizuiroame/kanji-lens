@@ -81,6 +81,12 @@ def test_a_download_not_as_published_is_refused(tmp_path, data):
     assert list(tmp_path.iterdir()) == []  # nothing half-downloaded left
 
 
+def test_a_download_stops_when_kanjilens_closes(tmp_path):
+    with pytest.raises(UpdateError, match="stopped"):
+        updater.download(_asset(), tmp_path, _opener(GOOD), lambda n: None, cancelled=lambda: True)
+    assert list(tmp_path.iterdir()) == []
+
+
 # --- unpacking ------------------------------------------------------------------------------------------
 
 def test_the_new_version_is_unpacked_beside_the_installed_one(tmp_path):

@@ -58,6 +58,14 @@ class UpdateInstaller(QObject):
         self._release: updates.Release | None = None
         self._progress = QTimer(self, interval=PROGRESS_MS, timeout=self._tell_progress)
         self.busy = False
+        self._cancelled = threading.Event()
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.cancel)
+
+    def cancel(self) -> None:
+        """KanjiLens is closing: the download stops at its next piece (the swap, once started, goes on)."""
+        self._cancelled.set()
 
     def offer(self, release: updates.Release, ask: Callable[[updates.Release], str] | None = None) -> None:
         target = updater.install_dir()
@@ -80,6 +88,7 @@ class UpdateInstaller(QObject):
     # --- installing ---------------------------------------------------------------------------------------
     def _install(self, release: updates.Release, target: Path) -> None:
         self.busy, self._release, self._done = True, release, 0
+        self._cancelled.clear()
         self._progress.start()
         self._tell_progress()
         background = self._background or self.window.background
@@ -89,8 +98,14 @@ class UpdateInstaller(QObject):
         """In the background: the checked download, unpacked beside the installed folder."""
         folder = Path(tempfile.mkdtemp(prefix="kanjilens-update-"))
         try:
-            zipped = updater.download(asset, folder, progress=self._count)
-            return updater.unpack(zipped, target)
+            zipped = updater.download(asset, folder, progress=self._count, cancelled=self._cancelled.is_set)
+            if self._cancelled.is_set():
+                raise updater.UpdateError("stopped: KanjiLens closed")
+            staged = updater.unpack(zipped, target)
+            if self._cancelled.is_set():  # closed while unpacking: the window may never hear back, so tidy now
+                shutil.rmtree(staged, ignore_errors=True)
+                raise updater.UpdateError("stopped: KanjiLens closed")
+            return staged
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -109,6 +124,9 @@ class UpdateInstaller(QObject):
 
     def _on_ready(self, staged: Path) -> None:
         self._progress.stop()
+        if self._cancelled.is_set():  # closed meanwhile: KanjiLens isn't opened again behind the user's back
+            shutil.rmtree(staged, ignore_errors=True)
+            return
         target = updater.install_dir()
         if target is None:
             self._on_failed("the installed folder can't be found")
