@@ -13,6 +13,7 @@ from .cat_translate import CatTranslator, NotTranslated
 log = logging.getLogger(__name__)
 
 SOURCE, TARGET = "ja", "en"
+ARGOS = "argos:2"  # what kept translations are filed under: raise it when Argos starts answering differently
 # Argos/CTranslate2 isn't safe to call from several threads at once; the UI's
 # thread pool can easily do that while the mouse moves between sentences.
 _LOCK = threading.Lock()
@@ -78,7 +79,7 @@ def warm_up() -> None:
 
 class Translated(NamedTuple):
     text: str
-    engine: str  # who made it (``cat:<model>`` or ``argos``); "" when nobody did
+    engine: str  # who made it (``cat:<model>`` or ``ARGOS``); "" when nobody did
     source: str  # the text that translator was given
 
 
@@ -93,7 +94,7 @@ def engine_for(text: str, spell_out: Callable[[], str] = lambda: "") -> tuple[st
     model = None if _cat_broken else cat_download.installed()
     if model is not None:
         return f"cat:{model.name}", spell_out().strip() or text
-    return ("argos", text) if is_model_installed() else None
+    return (ARGOS, text) if is_model_installed() else None
 
 
 def translate(text: str, spelled_out: str = "") -> str:
@@ -113,7 +114,7 @@ def translate_with_engine(text: str, spelled_out: str = "") -> Translated:
             translated, model = done
             return Translated(translated, f"cat:{model}", cat_source)
         translated = _with_argos(text)
-        return Translated(translated, "argos" if translated else "", text)
+        return Translated(translated, ARGOS if translated else "", text)
 
 
 def _with_cat(text: str) -> tuple[str, str] | None:

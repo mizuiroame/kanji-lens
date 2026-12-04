@@ -1,6 +1,6 @@
 """Translations kept between sessions, in user.sqlite next to Study.
 
-Filed under the translator that made them (e.g. ``cat:3.3b``, ``argos``) and the exact text it was given,
+Filed under the translator that made them (e.g. ``cat:3.3b``, ``argos:2``) and the exact text it was given,
 so a new translator, or a name read another way (which changes the text CAT-Translate gets), translates
 again instead of showing an old answer. Nothing leaves this computer.
 

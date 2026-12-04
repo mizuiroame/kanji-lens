@@ -2,15 +2,16 @@
 
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from PIL import Image
-from PySide6.QtCore import QPoint, QRect
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea
 
 from kanjilens.game_cards import LineCard
 from kanjilens.scene.detect import Box
 from kanjilens.scene.layout import Scene, TextLine
 from kanjilens.ui import report_flow
-from kanjilens.ui.report_dialog import ReportDialog
+from kanjilens.ui.report_dialog import TITLE_BAR_PX, ReportDialog
 
 from .test_hover import qapp, window  # noqa: F401 (fixtures)
 
@@ -176,3 +177,32 @@ def test_the_hover_report_uses_the_picture_the_word_was_read_from(window):  # no
     window.hover._shown_image = older = Image.new("RGB", (640, 200))
     report, picture = report_flow.from_hover(window)
     assert picture is older and report.picture_size == (640, 200)
+
+
+def test_the_scrolling_area_takes_no_keyboard_focus(window, tmp_path):  # noqa: F811
+    _hovering(window)
+    report, picture = report_flow.from_hover(window)
+    dialog = ReportDialog(report, picture, window, folder=tmp_path / "reports", open_url=lambda url: True)
+    assert dialog.findChild(QScrollArea).focusPolicy() == Qt.FocusPolicy.NoFocus
+
+
+@pytest.mark.parametrize("screen", [
+    QRect(0, 0, 1536, 816),  # issue #1: 1920x1080 at 125 %, less the taskbar
+    QRect(0, 0, 1024, 552),
+    QRect(1920, 0, 1280, 672),  # a second monitor
+])
+def test_the_whole_dialog_and_its_buttons_fit_on_the_screen(window, tmp_path, screen):  # noqa: F811
+    _hovering(window)
+    report, _ = report_flow.from_hover(window)
+    dialog = ReportDialog(report, Image.new("RGB", (964, 918)), window, folder=tmp_path / "reports",
+                          open_url=lambda url: True)
+    dialog.show()
+    dialog.fit_into(screen)
+    QApplication.processEvents()
+    frame = dialog.geometry()
+    assert screen.contains(frame)
+    assert frame.top() - screen.top() >= TITLE_BAR_PX  # the title bar stays reachable
+    for button in dialog.findChildren(QPushButton):
+        assert button.isVisible()
+        assert dialog.rect().contains(QRect(button.mapTo(dialog, QPoint(0, 0)), button.size()))
+    dialog.close()

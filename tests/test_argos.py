@@ -93,3 +93,50 @@ def test_translates_as_argostranslate_did(monkeypatch, tmp_path):
     assert calls["batch"] == [["▁猫", "が", "好き"]] and calls["init"][0] == str(tmp_path / "model")
     assert calls["options"]["beam_size"] == 4 and calls["options"]["length_penalty"] == 0.2
     assert calls["options"]["replace_unknowns"] is True
+
+
+def _fake_models(monkeypatch, answers):
+    """A model that answers ``answers[0]``, and ``answers[1]`` when asked not to give unknown words."""
+    asked = []
+
+    class Translator:
+        def __init__(self, path, **kwargs):
+            pass
+
+        def translate_batch(self, batch, **kwargs):
+            asked.append(kwargs)
+            answer = answers[1] if kwargs.get("disable_unk") else answers[0]
+            return [types.SimpleNamespace(hypotheses=[[answer]], scores=[-1.0])]
+
+    class Processor:
+        def __init__(self, model_file):
+            pass
+
+        def encode(self, text, out_type):
+            return list(text)
+
+        def decode_pieces(self, pieces):
+            return "".join(pieces)
+
+    monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(Translator=Translator))
+    monkeypatch.setitem(sys.modules, "sentencepiece", types.SimpleNamespace(SentencePieceProcessor=Processor))
+    return asked
+
+
+@pytest.mark.parametrize("leaked", [
+    "▁When▁the▁world▁is▁sしたpted▁in▁time",  # issue #1
+    "▁When▁the▁world▁isこed▁only▁in▁darkness",
+    "▁When▁the▁world▁was▁s。pted▁in▁time.",
+    "▁Hey,▁we're」ry.",
+])
+def test_japanese_copied_into_the_english_is_translated_again_without_unknown_words(monkeypatch, tmp_path, leaked):
+    asked = _fake_models(monkeypatch, (leaked, "▁When▁the▁world▁is▁swelling"))
+    assert argos.ArgosTranslator(tmp_path).translate("世界が") == "When the world is swelling"
+    assert [bool(options.get("disable_unk")) for options in asked] == [False, True]
+
+
+@pytest.mark.parametrize("english", ["▁Price▁is▁300▁yen★", "▁\"ΩΔ\"▁said", "▁Mr.▁𠮷▁・▁left♪"])
+def test_symbols_and_rare_kanji_copied_from_the_game_are_kept(monkeypatch, tmp_path, english):
+    asked = _fake_models(monkeypatch, (english, "unused"))
+    assert argos.ArgosTranslator(tmp_path).translate("価格") == english.replace("▁", " ").removeprefix(" ")
+    assert len(asked) == 1

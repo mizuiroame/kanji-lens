@@ -1,7 +1,8 @@
 """Argos Translate's Japanese -> English model, run directly with CTranslate2 and SentencePiece.
 
 The argostranslate package splits sentences with stanza, which needs PyTorch; here they are split by
-scene.layout.sentences (。！？ and line breaks), and each is translated with argostranslate's options."""
+scene.layout.sentences (。！？ and line breaks), and each is translated with argostranslate's options.
+A sentence that comes out with Japanese left in it is translated once more, without unknown words."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from . import cat_download, paths
 from .cat_download import RemoteFile
+from .text.chars import is_kana
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +26,12 @@ FOLDER = "argos-ja_en"
 LEGACY = Path.home() / ".local" / "share" / "argos-translate" / "packages" / "ja_en"  # where argostranslate put it
 SKIPPED = ("stanza/",)  # stanza's sentence splitter: PyTorch only, not needed
 BEAM_SIZE, LENGTH_PENALTY, BATCH_TOKENS = 4, 0.2, 32  # argostranslate's settings
+
+
+def _has_japanese_left(english: str) -> bool:
+    """Kana, 、。 or 「」『』: pieces of the source put where the model had no word ("sしたpted").
+    Not kanji or symbols, which may be a name or the game's own ♪; nor ・, used as a bullet."""
+    return any(ch in "、。「」『』" or (is_kana(ch) and ch != "・") for ch in english)
 
 
 def _complete(folder: Path) -> bool:
@@ -97,8 +105,14 @@ class ArgosTranslator:
         if self._translator is None:
             self._load()
         tokens = self._pieces.encode(text, out_type=str)
+        english = self._decoded(tokens)
+        if _has_japanese_left(english):
+            english = self._decoded(tokens, disable_unk=True)
+        return english
+
+    def _decoded(self, tokens: list[str], **options: bool) -> str:
         result = self._translator.translate_batch(
             [tokens], replace_unknowns=True, max_batch_size=BATCH_TOKENS, batch_type="tokens",
-            beam_size=BEAM_SIZE, num_hypotheses=1, length_penalty=LENGTH_PENALTY, return_scores=True)
+            beam_size=BEAM_SIZE, num_hypotheses=1, length_penalty=LENGTH_PENALTY, return_scores=True, **options)
         value = self._pieces.decode_pieces(result[0].hypotheses[0]).replace("▁", " ").replace("_", " ")
         return value.removeprefix(" ")

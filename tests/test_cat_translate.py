@@ -368,13 +368,13 @@ def test_each_translation_says_which_translator_made_it_and_from_what(both, monk
     assert translate.engine_for("綾城さん。", lambda: "アヤシロさん。") == (cat, "アヤシロさん。")
     assert translate.translate_with_engine("綾城さん。", "アヤシロさん。") == ("from CAT", cat, "アヤシロさん。")
     FakeCat.error = NotTranslated("no")  # Argos stands in: not to be filed as CAT's
-    assert translate.translate_with_engine("猫。") == ("from Argos", "argos", "猫。")
+    assert translate.translate_with_engine("猫。") == ("from Argos", translate.ARGOS, "猫。")
     monkeypatch.setattr(translate, "is_model_installed", lambda: False)
     assert translate.translate_with_engine("猫。") == ("", "", "猫。")
     monkeypatch.setattr(cat_download, "installed", lambda: None)
     assert translate.engine_for("猫。") is None
     monkeypatch.setattr(translate, "is_model_installed", lambda: True)
-    assert translate.engine_for("猫。", lambda: pytest.fail("Argos gets the text as it is")) == ("argos", "猫。")
+    assert translate.engine_for("猫。", lambda: pytest.fail("Argos gets the text as it is")) == (translate.ARGOS, "猫。")
     assert translate.engine_for("  ") is None
 
 

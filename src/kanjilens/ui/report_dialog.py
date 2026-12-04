@@ -11,17 +11,19 @@ from pathlib import Path
 
 from PIL import Image
 from PIL.ImageQt import ImageQt
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QRect, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QLabel,
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -31,7 +33,8 @@ from ..report import PROBLEMS, Report
 
 log = logging.getLogger(__name__)
 
-PREVIEW_PX = 520
+PREVIEW_WIDTH_PX, PREVIEW_HEIGHT_PX = 520, 240  # the picture of the game, at most
+TITLE_BAR_PX = 40  # kept free above the dialog, which a screen's available area doesn't count
 REPORTS = "reports"
 
 
@@ -51,7 +54,8 @@ class ReportDialog(QDialog):
         self.opened = False  # the browser took the link
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)  # over a game in full screen
 
-        layout = QVBoxLayout(self)
+        content = QWidget()  # scrolls on a screen too low for it; the buttons stay below
+        layout = QVBoxLayout(content)
         layout.addWidget(QLabel("<b>What is wrong?</b>"))
         self._problems = QButtonGroup(self)
         for key, text in PROBLEMS.items():
@@ -76,7 +80,8 @@ class ReportDialog(QDialog):
         if picture is not None:
             shot = QLabel()
             shot.setPixmap(QPixmap.fromImage(_qimage(picture)).scaled(
-                PREVIEW_PX, PREVIEW_PX, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                PREVIEW_WIDTH_PX, PREVIEW_HEIGHT_PX, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation))
             layout.addWidget(shot)
         layout.addWidget(QLabel("This is what the issue will say:"))
         self.preview = QPlainTextEdit(readOnly=True)
@@ -85,13 +90,19 @@ class ReportDialog(QDialog):
                       "your browser opens the issue written, and the picture is copied, so press <b>Ctrl+V</b> "
                       "in it to attach it. A copy is kept in the reports folder.", wordWrap=True)
         note.setObjectName("caption")
-        layout.addWidget(note)
+        self._content = content
+        self._scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.Shape.NoFrame)
+        self._scroll.setWidget(content)
+        self._scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # the choices come first for the keyboard
+        outer = QVBoxLayout(self)
+        outer.addWidget(self._scroll, 1)
+        outer.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         send = QPushButton("Open on GitHub", default=True)
         send.clicked.connect(self.send)
         buttons.addButton(send, QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        outer.addWidget(buttons)
         self.set_problem(found.problem)
 
     def set_problem(self, key: str) -> None:
@@ -116,8 +127,21 @@ class ReportDialog(QDialog):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self.fit_into(self.screen().availableGeometry())
         self.raise_()
         self.activateWindow()  # the hotkey comes while the game has the focus
+
+    def fit_into(self, screen: QRect) -> None:
+        """As large as its content asks for, but whole inside ``screen`` (in Qt's pixels: fewer at 125 %)."""
+        room = screen.adjusted(0, TITLE_BAR_PX, 0, 0)
+        wanted, margins = self._content.sizeHint(), self.layout().contentsMargins()
+        # What is around the content: the note, the buttons and the margins.
+        around = self.layout().sizeHint().height() - self._scroll.sizeHint().height()
+        width = wanted.width() + margins.left() + margins.right() + self._scroll.verticalScrollBar().sizeHint().width()
+        self.resize(min(max(width, self.width()), room.width()), min(wanted.height() + around, room.height()))
+        frame = self.geometry()
+        self.move(self.pos().x() + max(room.left() - frame.left(), min(0, room.right() - frame.right())),
+                  self.pos().y() + max(room.top() - frame.top(), min(0, room.bottom() - frame.bottom())))
 
     def send(self) -> None:
         """Keep a copy, copy the picture and open the issue; one failing doesn't stop the others."""
