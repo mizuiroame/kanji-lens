@@ -49,7 +49,7 @@ def test_the_dialog_sends_what_it_shows_and_keeps_a_copy(window, tmp_path):  # n
     _hovering(window)
     report, picture = report_flow.from_hover(window)
     opened = []
-    dialog = ReportDialog(report, picture, window, folder=tmp_path, open_url=opened.append)
+    dialog = ReportDialog(report, picture, window, folder=tmp_path / "reports", open_url=opened.append)
     dialog.set_problem("translation")
     dialog.expected.setPlainText("I go to Japan.")
     assert "I go to Japan." in dialog.preview.toPlainText()
@@ -57,7 +57,7 @@ def test_the_dialog_sends_what_it_shows_and_keeps_a_copy(window, tmp_path):  # n
     query = parse_qs(urlsplit(opened[0]).query)
     assert "I go to Japan." in query["body"][0] and "Ctrl+V" in query["body"][0]
     assert not QApplication.clipboard().image().isNull()  # the game, ready to paste
-    saved = next(tmp_path.iterdir())
+    saved = dialog.saved
     assert (saved / "game.png").exists() and "I go to Japan." in (saved / "report.md").read_text(encoding="utf-8")
 
 
@@ -65,11 +65,11 @@ def test_the_picture_can_be_left_out(window, tmp_path):  # noqa: F811
     _hovering(window)
     report, picture = report_flow.from_hover(window)
     opened = []
-    dialog = ReportDialog(report, picture, window, folder=tmp_path, open_url=opened.append)
+    dialog = ReportDialog(report, picture, window, folder=tmp_path / "reports", open_url=opened.append)
     dialog.with_picture.setChecked(False)
     dialog.send()
     assert "Ctrl+V" not in parse_qs(urlsplit(opened[0]).query)["body"][0]
-    assert not (next(tmp_path.iterdir()) / "game.png").exists()
+    assert not (dialog.saved / "game.png").exists()
 
 
 def test_the_hotkey_reports_what_the_hover_shows(window, monkeypatch):  # noqa: F811
@@ -110,7 +110,7 @@ def test_the_preview_is_exactly_what_is_sent(window, tmp_path):  # noqa: F811
     _hovering(window)
     report, picture = report_flow.from_hover(window)
     opened = []
-    dialog = ReportDialog(report._replace(text="長" * 3000), picture, window, folder=tmp_path, open_url=opened.append)
+    dialog = ReportDialog(report._replace(text="長" * 3000), picture, window, folder=tmp_path / "reports", open_url=opened.append)
     dialog.send()
     assert parse_qs(urlsplit(opened[0]).query)["body"][0] == dialog.preview.toPlainText()
 
@@ -119,7 +119,7 @@ def test_the_game_window_title_can_be_left_out(window, tmp_path):  # noqa: F811
     _hovering(window)
     report, picture = report_flow.from_hover(window)
     opened = []
-    dialog = ReportDialog(report._replace(game="secret.docx - Word"), picture, window, folder=tmp_path,
+    dialog = ReportDialog(report._replace(game="secret.docx - Word"), picture, window, folder=tmp_path / "reports",
                           open_url=opened.append)
     assert "secret.docx" in dialog.preview.toPlainText()
     dialog.with_title.setChecked(False)
@@ -141,7 +141,7 @@ def test_when_the_copy_cannot_be_kept_the_issue_still_opens(window, tmp_path):  
 def test_when_the_browser_does_not_open_the_user_is_told(window, tmp_path):  # noqa: F811
     _hovering(window)
     report, picture = report_flow.from_hover(window)
-    dialog = ReportDialog(report, picture, window, folder=tmp_path, open_url=lambda url: False)
+    dialog = ReportDialog(report, picture, window, folder=tmp_path / "reports", open_url=lambda url: False)
     dialog.send()
     assert dialog.opened is False
 
