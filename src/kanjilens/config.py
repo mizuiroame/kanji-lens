@@ -71,6 +71,7 @@ class Settings:
     panel_follow: bool = True  # a card for each new line; False = only when Translate is pressed
     panel_width: int = 420  # logical pixels
     translate_hotkey: str = "<ctrl>+<alt>+t"
+    report_hotkey: str = "<ctrl>+<alt>+r"  # report what the hover shows: a wrong reading or translation
     panel_layout: str = "beside"
     panel_side: str = "auto"
     # Once a day, ask GitHub whether there is a newer version (nothing is sent but the request itself).

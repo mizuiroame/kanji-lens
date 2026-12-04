@@ -122,4 +122,7 @@ def stylesheet() -> str:
     QMenu::item:selected {{ background: {SEAL}; }}
     QSplitter::handle {{ background: {INK_LINE}; }}
     QCheckBox::indicator {{ width: 16px; height: 16px; }}
+    QRadioButton::indicator {{ width: 12px; height: 12px; border-radius: 8px; border: 2px solid {PAPER_DIM}; }}
+    QRadioButton::indicator:checked {{ background: {SEAL}; border-color: {SEAL}; }}
+    QRadioButton::indicator:hover {{ border-color: {PAPER}; }}
     """

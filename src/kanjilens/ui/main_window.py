@@ -36,11 +36,12 @@ from ..game_cards import word_context
 from ..known import KnownStore
 from ..progress import ProgressStore
 from ..reader import Reader, SentenceAnalysis
+from ..report import Report
 from ..scene.layout import sentence_span, sentences
 from ..study import Context, StudyStore
 from ..text.chars import is_japanese
 from ..translation_store import TranslationStore
-from . import detail_html, theme, word_menu
+from . import detail_html, report_flow, theme, word_menu
 from .anki_export import AnkiExport
 from .capture_flow import CaptureFlow
 from .cat_installer import CatInstaller
@@ -56,6 +57,7 @@ from .panel_session import PanelSession
 from .preferences import Preferences
 from .progress_panel import ProgressPanel
 from .progress_recorder import ProgressRecorder
+from .report_dialog import ReportDialog
 from .ruby_view import RubyView
 from .speaker import Speaker
 from .study_panel import StudyPanel
@@ -105,6 +107,7 @@ class MainWindow(QMainWindow):
     unknownHotkeyPressed = Signal()
     studyHotkeyPressed = Signal()
     translateHotkeyPressed = Signal()
+    reportHotkeyPressed = Signal()
     analysisChanged = Signal()
     hotkeysChanged = Signal()  # in the settings window; the app binds them again
 
@@ -154,6 +157,9 @@ class MainWindow(QMainWindow):
         self.text_blocks.register("panel", self.panel.set_text_percent, self.panel.panel.scroll.viewport())
         self.text_blocks.apply("panel")
         self.translateHotkeyPressed.connect(self.panel.translate, Qt.ConnectionType.QueuedConnection)
+        self._reporting = False  # the report window is open
+        self.reportHotkeyPressed.connect(lambda: self.report_problem(report_flow.from_hover(self)),
+                                         Qt.ConnectionType.QueuedConnection)
         self.hover.card.set_show_ruby(ctx.settings.show_furigana)
         self.hover.card.set_show_jlpt(ctx.settings.show_jlpt_colors)
         self.hover.stateChanged.connect(self._on_hover_state)
@@ -166,6 +172,26 @@ class MainWindow(QMainWindow):
         self.capture.set_watching(ctx.settings.watch_screenshots)
         if not ctx.reader.has_dictionary:
             self.status("Dictionary not installed — run `kanjilens setup` for definitions and JLPT levels.")
+
+    def report_problem(self, found: tuple[Report, Image.Image | None] | None) -> None:
+        """The report window for a wrong reading or translation; ``found``: report_flow's, None if nothing."""
+        if self._reporting:  # the hotkey again while the window is open
+            return
+        if found is None:
+            self.status("Nothing to report yet: turn Hover on and point at the word or line that is wrong", 8000)
+            return
+        self._reporting = True
+        try:
+            dialog = ReportDialog(*found, self)
+            if dialog.exec() != ReportDialog.DialogCode.Accepted:
+                return
+            if dialog.opened:
+                self.status("The issue is open in your browser: press Ctrl+V in it to attach the picture, "
+                            "then send it", 15000)
+            else:
+                self.status(f"The browser didn't open. The report is kept in {dialog.saved or 'nowhere'}", 15000)
+        finally:
+            self._reporting = False
 
     def devices(self) -> tuple[str | None, str | None, str | None]:
         """(reading, finding text, translating): what each runs on, None while not loaded."""

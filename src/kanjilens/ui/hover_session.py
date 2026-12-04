@@ -305,6 +305,16 @@ class HoverSession(QObject):
         """The game as it was last read."""
         return self._frame.image if self._frame is not None else None
 
+    def frame_scene(self) -> Scene | None:
+        """The text as it was last read."""
+        return self._frame.scene if self._frame is not None else None
+
+    def shown_word(self) -> tuple[Paragraph, int, Image.Image | None] | None:
+        """The paragraph of the word on the card, where the word starts in it and the game it was read from."""
+        if self._last_shown is None:
+            return None
+        return self._last_shown[0], self._last_shown[1], self._shown_image
+
     def _scan_finished(self) -> None:
         self.scanned.emit(self._frame.scene.text_signature if self._frame is not None else ())
         if self._again:

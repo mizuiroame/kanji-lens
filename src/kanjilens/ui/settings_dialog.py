@@ -45,6 +45,7 @@ HOTKEYS = (  # Settings field, what it does; in the order they are learnt
     ("study_hotkey", "Study this word"),
     ("hotkey", "Capture the screen"),
     ("live_hotkey", "Live panel on and off"),
+    ("report_hotkey", "Report a wrong reading or translation"),
 )
 LAYOUTS = (("beside", "Beside the game"), ("arrange", "Share the screen out (moves the game)"))
 SIDES = (("auto", "Where there is room"), ("left", "Left"), ("right", "Right"))

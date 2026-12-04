@@ -50,6 +50,7 @@ class GameCardView(QFrame):
     readerRequested = Signal(int)
     deleteRequested = Signal(int)
     translateRequested = Signal(int)
+    reportRequested = Signal(int)
 
     def __init__(self, card_id: int, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -75,6 +76,8 @@ class GameCardView(QFrame):
         corner.addStretch(1)
         for text, tip, signal in (("Edit", "Correct what was read", self.editRequested),
                                   ("Reader", "Open in the KanjiLens reader", self.readerRequested),
+                                  ("Report", "Report a wrong reading or translation (opens a GitHub issue)",
+                                   self.reportRequested),
                                   ("✕", "Remove this card", self.deleteRequested)):
             button = QToolButton(text=text, toolTip=tip, autoRaise=True)
             button.setObjectName("cardAction")

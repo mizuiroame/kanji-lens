@@ -22,7 +22,7 @@ from ..study import Context
 from ..text.align import glosses_of, meaning_span_in
 from ..text.chars import is_japanese
 from ..text.grammar_notes import GrammarNote
-from . import detail_html, word_menu
+from . import detail_html, report_flow, word_menu
 from .device_status import DeviceLabel
 from .game_card_view import CardContent, GameCardView
 from .game_panel import GamePanel
@@ -356,6 +356,7 @@ class PanelSession(QObject):
         view.studyRequested.connect(self.study)
         view.editRequested.connect(self._edit)
         view.readerRequested.connect(self._to_reader)
+        view.reportRequested.connect(self.report)
         view.deleteRequested.connect(self.delete)
         view.translateRequested.connect(lambda card_id: self._request(self.deck.card(card_id)))
         self.views[card.id] = view
@@ -649,6 +650,11 @@ class PanelSession(QObject):
             return
         self._replace_text(card_id, text)
         self._request(self.deck.card(card_id))
+
+    def report(self, card_id: int) -> None:
+        card = self.deck.card(card_id)
+        if card is not None:
+            self.window.report_problem(report_flow.from_card(self.window, card))
 
     def _to_reader(self, card_id: int) -> None:
         card = self.deck.card(card_id)

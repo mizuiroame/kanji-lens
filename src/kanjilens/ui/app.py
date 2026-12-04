@@ -153,6 +153,7 @@ class _HotkeyBinding:
             (s.unknown_hotkey, w.unknownHotkeyPressed.emit),
             (s.study_hotkey, w.studyHotkeyPressed.emit),
             (s.translate_hotkey, w.translateHotkeyPressed.emit),
+            (s.report_hotkey, w.reportHotkeyPressed.emit),
         )})
         return self._hotkeys.start()
 
