@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw
 
 from kanjilens.scene.detect import Box, is_ruby, merge_fragments, postprocess, reading_order
@@ -55,6 +56,70 @@ def test_long_lines_are_cut_in_gaps():
     assert spans[0] == (0, 301) or spans[0] == (0, 300)
     assert all(not occupied[b] for _, b in spans[:-1])
     assert spans[-1][1] == 1000
+
+
+def _line(length, *blank):
+    """Ink along a line 50 thick (pieces aim at 300, at most 390), but for the ``blank`` (start, end) runs."""
+    occupied = np.ones(length, dtype=bool)
+    for start, end in blank:
+        occupied[start:end] = False
+    return occupied
+
+
+@pytest.mark.parametrize("space", [(160, 190), (370, 400)])
+def test_a_word_space_is_cut_rather_than_a_narrow_gap_nearer_the_target(space):
+    spans = chunk_spans(_line(600, space, (300, 304)), thickness=50)
+    assert spans[0] == (0, sum(space) // 2)
+
+
+def test_of_several_word_spaces_the_one_nearest_the_target_is_cut():
+    assert chunk_spans(_line(600, (180, 210), (320, 350)), thickness=50)[0] == (0, 335)
+
+
+def test_a_gap_as_narrow_as_those_inside_a_character_is_no_word_space():
+    spans = chunk_spans(_line(600, (170, 189), (300, 304)), thickness=50)  # 19 < 0.4 * 50
+    assert 300 <= spans[0][1] <= 304
+
+
+@pytest.mark.parametrize("space", [(100, 130), (390, 420)])
+def test_a_word_space_too_far_from_the_target_is_left_alone(space):
+    """Too early the pieces get tiny; too late one is longer than a line that is never cut."""
+    spans = chunk_spans(_line(600, space, (300, 304)), thickness=50)
+    assert 300 <= spans[0][1] <= 304
+
+
+def test_the_blank_ends_of_a_line_are_no_word_spaces():
+    spans = chunk_spans(_line(420, (370, 420), (300, 304)), thickness=50)
+    assert 300 <= spans[0][1] <= 304
+
+
+def test_a_blank_before_the_first_ink_does_not_hide_the_word_spaces():
+    assert chunk_spans(_line(600, (0, 20), (160, 190), (300, 304)), thickness=50)[0] == (0, 175)
+
+
+def test_a_word_space_that_would_leave_a_tiny_last_piece_is_left_alone():
+    spans = chunk_spans(_line(420, (360, 400), (300, 304)), thickness=50)  # 40 would be left
+    assert 300 <= spans[0][1] <= 304
+
+
+def test_a_vertical_line_is_not_cut_inside_a_character_with_a_wide_gap():
+    """二 down a column has a blank between its strokes as wide as a word space."""
+    column = Image.new("L", (50, 600), 255)
+    draw = ImageDraw.Draw(column)
+    draw.rectangle((18, 0, 31, 599), fill=0)  # thin: mostly light, so it isn't taken for light text on dark
+    draw.rectangle((0, 160, 49, 189), fill=255)  # inside 二
+    draw.rectangle((0, 300, 49, 303), fill=255)  # between two characters
+    first = line_pieces(column, vertical=True)[0]
+    assert 300 <= first.height - 16 <= 304  # less the padding
+
+
+def test_a_cut_at_word_spaces_leaves_the_whole_line():
+    blanks = [(x, x + 25) for x in range(110, 1450, 130)]
+    spans = chunk_spans(_line(1500, *blanks), thickness=50)
+    assert {b for _, b in spans[:-1]} <= {(a + b) // 2 for a, b in blanks}
+    assert spans[0][0] == 0 and spans[-1][1] == 1500
+    assert all(a == b for (_, a), (b, _) in zip(spans, spans[1:]))
+    assert all(50 <= b - a <= 390 for a, b in spans)
 
 
 def test_short_line_is_one_piece():
