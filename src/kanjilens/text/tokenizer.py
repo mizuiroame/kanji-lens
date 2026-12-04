@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -10,6 +11,7 @@ from typing import Protocol
 from .chars import has_kanji, is_katakana, to_hiragana
 
 _EMPTY = {"", "*"}
+_KATAKANA_WORD = re.compile(r"[ァ-ヺー]+")  # no ・, which keeps words apart
 
 # UniDic picks formal/rare readings for a few very common words; learners
 # expect the everyday one.
@@ -64,6 +66,37 @@ def token_spans(text: str, tokens: Sequence[Token]) -> list[tuple[int, int]]:
     return spans
 
 
+def join_cut_katakana(text: str, tokens: Sequence[Token]) -> list[Token]:
+    """The tokens, with each katakana name UniDic cut after its first letters made one again.
+
+    A name it doesn't know can come out as a lone letter and the word hidden in the rest (セバス: セ + "bus").
+    The letter takes that word only: what follows (サン, ハウス) stays apart, as does katakana cut into
+    words (ゲームセンター).
+    """
+    spans = token_spans(text, tokens)
+
+    def goes_on(i: int) -> bool:
+        """Is token ``i`` katakana written right after the katakana before it?"""
+        return (0 < i < len(tokens) and spans[i - 1][1] == spans[i][0]
+                and all(_KATAKANA_WORD.fullmatch(t.surface) for t in tokens[i - 1:i + 1]))
+
+    joined: list[Token] = []
+    first = 0
+    while first < len(tokens):
+        last = first
+        while tokens[last].pos == "記号" and goes_on(last + 1) and tokens[last + 1].pos != "接尾辞":
+            last += 1
+        surface = "".join(t.surface for t in tokens[first:last + 1])
+        joined.append(tokens[first] if last == first else _unknown_word(surface))
+        first = last + 1
+    return joined
+
+
+def _unknown_word(surface: str) -> Token:
+    reading = to_hiragana(surface)
+    return Token(surface=surface, reading=reading, lemma=surface, lemma_reading=surface, pos="名詞", pos2="普通名詞")
+
+
 class Tokenizer(Protocol):
     def tokenize(self, text: str) -> list[Token]: ...
 
@@ -110,7 +143,7 @@ class FugashiTokenizer:
                     name_kind=name_kind,
                 )
             )
-        return tokens
+        return join_cut_katakana(text, tokens)
 
 
 @lru_cache(maxsize=1)

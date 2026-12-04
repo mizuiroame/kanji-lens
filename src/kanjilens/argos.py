@@ -2,11 +2,13 @@
 
 The argostranslate package splits sentences with stanza, which needs PyTorch; here they are split by
 scene.layout.sentences (。！？ and line breaks), and each is translated with argostranslate's options.
-A sentence that comes out with Japanese left in it is translated once more, without unknown words."""
+A sentence that comes out with Japanese left in it is translated once more, without unknown words; one the
+model answers with nothing gets its next answer."""
 
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import threading
 import zipfile
@@ -26,6 +28,9 @@ FOLDER = "argos-ja_en"
 LEGACY = Path.home() / ".local" / "share" / "argos-translate" / "packages" / "ja_en"  # where argostranslate put it
 SKIPPED = ("stanza/",)  # stanza's sentence splitter: PyTorch only, not needed
 BEAM_SIZE, LENGTH_PENALTY, BATCH_TOKENS = 4, 0.2, 32  # argostranslate's settings
+_ENGLISH = re.compile(r"[A-Za-z0-9]")
+# What the model says of short lines it doesn't know: the buttons of the web pages it learnt from.
+_WEB_PAGE_WORDS = {"home", "close", "comment", "contact", "contact us"}
 
 
 def _has_japanese_left(english: str) -> bool:
@@ -79,6 +84,10 @@ def _install(progress: Callable[[int, int], None], cancel: threading.Event) -> N
     log.info("Argos ja->en installed")
 
 
+def _says_something(english: str) -> bool:
+    return bool(_ENGLISH.search(english)) and english.strip(" .!?").lower() not in _WEB_PAGE_WORDS
+
+
 class ArgosTranslator:
     """Not thread-safe: translate.py calls it under its lock."""
 
@@ -99,20 +108,29 @@ class ArgosTranslator:
         """Sentence by sentence, as argostranslate did: the model was trained on single sentences."""
         from .scene.layout import sentences
 
-        return " ".join(self._sentence(s) for s in sentences(text) or [text])
+        return " ".join(filter(None, (self._sentence(s) for s in sentences(text) or [text])))
 
     def _sentence(self, text: str) -> str:
         if self._translator is None:
             self._load()
         tokens = self._pieces.encode(text, out_type=str)
-        english = self._decoded(tokens)
+        english = self._answer(tokens, text)
         if _has_japanese_left(english):
-            english = self._decoded(tokens, disable_unk=True)
+            english = self._answer(tokens, text, disable_unk=True)
         return english
 
-    def _decoded(self, tokens: list[str], **options: bool) -> str:
+    def _answer(self, tokens: list[str], text: str, **options: bool) -> str:
+        """The model's translation of the sentence ``text``, given as ``tokens``."""
+        best = self._hypotheses(tokens, 1, **options)[0]
+        if best or not any(ch.isalnum() for ch in text):
+            return best
+        # The model ranks saying nothing first for some short exclamations (平気よ！): take its next answer.
+        return next(filter(_says_something, self._hypotheses(tokens, BEAM_SIZE, **options)), "")
+
+    def _hypotheses(self, tokens: list[str], count: int, **options: bool) -> list[str]:
+        """The model's ``count`` best translations of one sentence, best first."""
         result = self._translator.translate_batch(
             [tokens], replace_unknowns=True, max_batch_size=BATCH_TOKENS, batch_type="tokens",
-            beam_size=BEAM_SIZE, num_hypotheses=1, length_penalty=LENGTH_PENALTY, return_scores=True, **options)
-        value = self._pieces.decode_pieces(result[0].hypotheses[0]).replace("▁", " ").replace("_", " ")
-        return value.removeprefix(" ")
+            beam_size=BEAM_SIZE, num_hypotheses=count, length_penalty=LENGTH_PENALTY, return_scores=True, **options)
+        decoded = (self._pieces.decode_pieces(h).replace("▁", " ").replace("_", " ") for h in result[0].hypotheses)
+        return [value.strip() for value in decoded]
