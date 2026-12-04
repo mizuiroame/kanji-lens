@@ -17,7 +17,7 @@ Windows 10/11 is the tested platform. Linux (X11) should work but hasn't been te
 
 ## Install (Windows)
 
-**Without Python:** download `KanjiLens-<version>-windows.zip` from the [latest release](https://github.com/mizuiroame/kanji-lens/releases/latest), unzip it and open `KanjiLens.exe` (keep the `_internal` folder next to it). The first start downloads about 600 MB. It reads text on any graphics card (DirectML), or on the CPU. The file isn't signed yet, so Windows may show a warning (signing is on its way: see [docs/SIGNING.md](docs/SIGNING.md)).
+**Without Python:** download `KanjiLens-<version>-windows.zip` from the [latest release](https://github.com/mizuiroame/kanji-lens/releases/latest), unzip it and open `KanjiLens.exe` (keep the `_internal` folder next to it). The first start downloads about 600 MB. It reads text on any graphics card (DirectML), or on the CPU. The file isn't signed yet, so Windows may show a warning; see **Code signing** below.
 
 **From the code, or CAT-Translate on an NVIDIA card** (requires Python 3.10+):
 
@@ -41,6 +41,11 @@ kanjilens
 On Linux, `scripts/install-linux.sh` does the same into `~/.local`. Window tracking needs X11 and `xdotool`.
 
 </details>
+
+
+## Code signing
+
+KanjiLens has applied to the [SignPath Foundation](https://signpath.org) for code signing. Once accepted: free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). Only `KanjiLens.exe` built by GitHub Actions from a release of this repository is signed. See the [code signing policy and privacy statement](docs/SIGNING.md#code-signing-policy).
 
 ## Hover mode
 
