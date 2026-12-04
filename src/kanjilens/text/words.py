@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .chars import has_kanji
-from .grammar import TE_DEPENDENT, note_for
+from .chars import has_kanji, to_hiragana
+from .grammar import TE_DEPENDENT, note_for, suffix_note
 from .tokenizer import Token
 
 _INFLECTING = {"動詞", "形容詞", "形状詞", "助動詞"}
 _TE_PARTICLES = {"て", "で", "ちゃ", "じゃ"}
 _CONJUNCTIVE_ATTACH = {"て", "で", "ば", "たら", "ながら", "つつ", "ても", "でも"}
 _PUNCT_POS = {"補助記号", "空白", "記号"}
+_FINAL_RUN = {"準体助詞", "終助詞"}
 
 
 @dataclass(frozen=True)
@@ -52,9 +53,20 @@ class Word:
         """Words worth looking up / levelling (not particles or punctuation)."""
         return self.head.pos not in _PUNCT_POS | {"助詞"}
 
+    @property
+    def is_particle(self) -> bool:
+        return self.head.pos == "助詞"
+
+    @property
+    def explained(self) -> bool:
+        """Has a card: a word, or a particle (told what it does, never studied or counted)."""
+        return self.is_content or self.is_particle
+
 
 def _attaches(prev: Token, tok: Token) -> bool:
     """Should ``tok`` be glued onto a word that currently ends with ``prev``?"""
+    if tok.pos == "助詞" and tok.pos2 == "終助詞" and prev.pos == "助詞" and prev.pos2 in _FINAL_RUN:
+        return True  # の+か, よ+ね, か+な: said together at the end of a sentence
     if tok.pos == "助動詞":
         return prev.pos in _INFLECTING or prev.pos == "接尾辞"
     if tok.pos == "接尾辞":
@@ -71,7 +83,8 @@ def _attaches(prev: Token, tok: Token) -> bool:
 def _notes(tokens: list[Token]) -> tuple[str, ...]:
     notes: list[str] = []
     for tok in tokens[1:]:
-        note = note_for(tok.lemma) or note_for(tok.surface)
+        note = suffix_note(tok.surface, to_hiragana(tok.reading)) if tok.pos == "接尾辞" else None
+        note = note or note_for(tok.lemma) or note_for(tok.surface)
         if note and note not in notes:
             notes.append(note)
     return tuple(notes)

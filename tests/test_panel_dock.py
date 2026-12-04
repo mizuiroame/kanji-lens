@@ -121,10 +121,10 @@ def test_a_game_moved_by_the_user_after_arranging_is_followed(dock):
 
 
 def test_changing_the_layout_on_the_way(dock):
-    game = FakeGame(QRect(300, 200, 1280, 720))
+    game = FakeGame(QRect(600, 200, 1280, 720))  # room at its left
     dock.attach(game, "arrange", "right", 420)
     dock.set_layout("beside", "left")
-    assert game.rect == QRect(300, 200, 1280, 720)  # given back
+    assert game.rect == QRect(600, 200, 1280, 720)  # given back
     dock.set_layout("arrange", "left")
     assert dock.panel.frameGeometry().left() == 0 and game.rect.left() > 420
 
@@ -226,3 +226,130 @@ def test_the_note_goes_when_the_game_closes(dock):
     game.kind = "gone"
     dock.update()
     assert not arranged._path().exists()
+
+
+# --- beside, with only one screen and no room at the game's side: the screen is shared out --------------
+
+def test_beside_a_maximised_game_on_the_only_screen_shares_the_screen_out(dock):
+    game = FakeGame(QRect(0, 0, 1920, 1040))
+    game.kind = "maximized"
+    dock.attach(game, "beside", "auto", 420)
+    dock.update()  # restored first, then arranged
+    panel = dock.panel.frameGeometry()
+    assert game.moves and game.rect.right() < panel.left() and panel == QRect(1500, 0, 420, 1040)
+    dock.detach()
+    assert game.maximized_again == 1  # as it was
+
+
+def test_beside_a_window_too_wide_for_the_panel_shares_the_screen_out(dock):
+    game = FakeGame(QRect(40, 30, 1800, 900))
+    dock.attach(game, "beside", "left", 420)
+    assert game.moves and game.rect.left() > dock.panel.frameGeometry().right()  # the side asked for
+    dock.detach()
+    assert game.rect == QRect(40, 30, 1800, 900)
+
+
+def test_beside_with_a_second_screen_the_game_is_not_moved(qapp):
+    panel = QWidget()
+    panel.show()
+    dock = PanelDock(panel, screens=lambda: [SCREEN, QRect(1920, 0, 1280, 1024)])
+    game = FakeGame(QRect(0, 0, 1920, 1040))
+    game.kind = "maximized"
+    try:
+        dock.attach(game, "beside", "auto", 420)
+        dock.update()
+        assert not game.moves and game.kind == "maximized" and panel.frameGeometry().left() == 1920
+    finally:
+        dock.detach()
+        panel.close()
+
+
+def test_beside_a_borderless_fullscreen_game_the_panel_goes_over_its_edge(dock):
+    game = FakeGame(QRect(0, 0, 1920, 1040))
+    game.kind = "fullscreen"  # such games don't take a smaller size
+    dock.attach(game, "beside", "auto", 420)
+    assert not game.moves and dock.panel.frameGeometry() == QRect(1500, 0, 420, 1040)
+
+
+class StubbornGame(FakeGame):
+    """Stays maximised whatever it is told."""
+
+    def __init__(self, rect=SCREEN):
+        super().__init__(rect)
+        self.kind, self.restores = "maximized", 0
+
+    def move(self, rect):
+        self.restores += 1
+        return False
+
+
+def test_a_game_that_will_not_be_restored_is_left_maximised(dock):
+    game = StubbornGame()
+    dock.attach(game, "beside", "auto", 420)
+    for _ in range(50):
+        dock.update()
+    assert game.restores <= 4 and dock.panel.frameGeometry() == QRect(1500, 0, 420, 1040)  # over its edge
+
+
+def test_a_game_that_cannot_be_resized_nor_fits_is_not_moved(dock):
+    game = FakeGame(QRect(0, 0, 1800, 1000), can_resize=False)
+    dock.attach(game, "beside", "auto", 420)
+    assert not game.moves
+
+
+class RestoredBig(FakeGame):
+    """Maximised; restored, it still fills nearly all the screen."""
+
+    def __init__(self):
+        super().__init__(QRect(0, 0, 1920, 1040))
+        self.kind = "maximized"
+
+    def move(self, rect):
+        if self.kind == "maximized":
+            self.kind, self.rect = "normal", QRect(0, 0, 1900, 1000)
+            return False
+        return super().move(rect)
+
+
+def test_a_new_width_while_shared_rearranges_without_maximising_again(dock):
+    game = RestoredBig()
+    dock.attach(game, "beside", "auto", 420)
+    dock.update()
+    assert game.moves
+    dock.set_width(500)
+    assert game.maximized_again == 0 and dock.panel.frameGeometry() == QRect(1420, 0, 500, 1040)
+    assert game.rect.right() < 1420
+    dock.detach()
+    assert game.maximized_again == 1
+
+
+def test_a_new_width_does_not_move_a_game_the_user_moved(dock):
+    game = FakeGame(QRect(0, 0, 1900, 1000))
+    dock.attach(game, "beside", "auto", 420)
+    moved = len(game.moves)
+    game.rect = QRect(10, 10, 800, 600)  # the user put it elsewhere a moment ago
+    dock.set_width(500)
+    assert len(game.moves) == moved and game.rect == QRect(10, 10, 800, 600)
+
+
+def test_a_game_given_up_on_is_not_asked_to_restore_again_on_a_new_width(dock):
+    game = StubbornGame()
+    dock.attach(game, "beside", "auto", 420)
+    for _ in range(20):
+        dock.update()
+    asked = game.restores
+    dock.set_width(500)
+    for _ in range(20):
+        dock.update()
+    assert game.restores == asked and dock.panel.frameGeometry() == QRect(1420, 0, 500, 1040)
+
+
+def test_a_maximised_game_minimised_meanwhile_is_asked_again_once_back(dock):
+    game = StubbornGame()
+    dock.attach(game, "beside", "auto", 420)
+    dock.update()
+    game.kind = "minimized"
+    dock.update()
+    game.kind = "maximized"
+    dock.update()
+    assert game.restores == 2

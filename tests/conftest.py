@@ -31,6 +31,12 @@ class _Deaf:
 
 
 @pytest.fixture(autouse=True)
+def no_real_graphics_cards(monkeypatch):
+    """Tests never depend on this computer's cards (tests that need some give their own)."""
+    monkeypatch.setattr("kanjilens.gpu.adapters", lambda: ())
+
+
+@pytest.fixture(autouse=True)
 def no_real_sound(monkeypatch):
     monkeypatch.setattr("kanjilens.ui.game_voice.LoopbackRecorder", _Deaf)
 

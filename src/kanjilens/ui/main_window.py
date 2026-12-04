@@ -44,6 +44,7 @@ from . import detail_html, theme, word_menu
 from .anki_export import AnkiExport
 from .capture_flow import CaptureFlow
 from .cat_installer import CatInstaller
+from .device_status import DeviceLabel
 from .game_panel import hotkey_text
 from .game_voice import GameVoice
 from .hover_session import HoverSession
@@ -166,6 +167,13 @@ class MainWindow(QMainWindow):
         if not ctx.reader.has_dictionary:
             self.status("Dictionary not installed — run `kanjilens setup` for definitions and JLPT levels.")
 
+    def devices(self) -> tuple[str | None, str | None, str | None]:
+        """(reading, finding text, translating): what each runs on, None while not loaded."""
+        ocr, detector = self.ctx.ocr, self.hover.detector
+        reading = ocr.device if getattr(ocr, "loaded", False) else None  # a stand-in reader says nothing
+        finding = detector.device if getattr(detector, "loaded", False) else None
+        return reading, finding, translate.device()
+
     def place_on_screen(self) -> None:
         """Centre on the primary screen, wide enough for the whole toolbar if it has room. Left to the system,
         with monitors at different scales the window could open with its title bar above the screen."""
@@ -232,6 +240,8 @@ class MainWindow(QMainWindow):
         bar.addSeparator()
         self.top_action = self._action(bar, "Pin on top", self._set_on_top, checkable=True)
         self.preferences = Preferences(self, self.update_action)
+        self.device_label = DeviceLabel(self.devices)
+        self.statusBar().addPermanentWidget(self.device_label)
 
         self.canvas = ImageCanvas()
         self.canvas.regionSelected.connect(self._on_canvas_region)
@@ -484,7 +494,7 @@ class MainWindow(QMainWindow):
         if self._analysis is None or not 0 <= index < len(self._analysis.words):
             return None
         word = self._analysis.words[index].word
-        return self.ctx.reader.detail(word) if word.is_content else None
+        return self.ctx.reader.detail(word) if word.explained else None
 
     def analyze(self, text: str, focus: bool = True) -> None:
         text = text.strip()
@@ -599,8 +609,10 @@ class MainWindow(QMainWindow):
     def show_word(self, index: int) -> None:
         if self._render_word(index):
             self.tabs.setCurrentWidget(self.word_view)
-            sentence, start = word_context(self._analysis, index)
-            self.progress.looked_up(self._analysis.words[index].word.lemma, sentence, start)
+            word = self._analysis.words[index].word
+            if word.is_content:  # a particle is no word looked up
+                sentence, start = word_context(self._analysis, index)
+                self.progress.looked_up(word.lemma, sentence, start)
 
     def _refresh_progress(self) -> None:
         if self.tabs.currentWidget() is self.progress_panel:
@@ -612,7 +624,7 @@ class MainWindow(QMainWindow):
         if self._analysis is None or not 0 <= index < len(self._analysis.words):
             return False
         word = self._analysis.words[index].word
-        if not word.is_content:
+        if not word.explained:
             return False
         detail = self.ctx.reader.detail(word)
         known = self.ctx.known

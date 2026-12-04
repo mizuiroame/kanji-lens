@@ -1,0 +1,131 @@
+"""The "New" button: in the exe, download the release, check it, and restart into it; from source, open its page.
+
+The download runs in the background, its share told in the status bar; a failure leaves this version as it is."""
+
+from __future__ import annotations
+
+import logging
+import shutil
+import tempfile
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QObject, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from .. import updater, updates
+
+if TYPE_CHECKING:
+    from .main_window import MainWindow
+
+log = logging.getLogger(__name__)
+
+INSTALL, PAGE, LATER = "install", "page", "later"
+PROGRESS_MS = 500
+STATUS_MS = 10000
+QUIT_DELAY_MS = 800  # the status bar is read before the window goes
+MB = 1024 * 1024
+
+
+def ask_user(parent, release: updates.Release) -> str:
+    box = QMessageBox(QMessageBox.Icon.Question, "New version",
+                      f"KanjiLens {release.version} is out.\n\n"
+                      f"Install it now? It is downloaded from GitHub ({release.asset.size // MB} MB) and checked; "
+                      "then KanjiLens closes and opens again. Your words, settings and models stay as they are.",
+                      parent=parent)
+    install = box.addButton("Install", QMessageBox.ButtonRole.AcceptRole)
+    page = box.addButton("What's new", QMessageBox.ButtonRole.HelpRole)
+    box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(install)
+    box.exec()
+    clicked = box.clickedButton()
+    return INSTALL if clicked is install else PAGE if clicked is page else LATER
+
+
+class UpdateInstaller(QObject):
+    def __init__(self, window: MainWindow, background=None, quit_app: Callable[[], None] | None = None,
+                 quit_delay_ms: int = QUIT_DELAY_MS) -> None:
+        super().__init__(window)
+        self.window = window
+        self._background = background
+        self._quit = quit_app or (lambda: QApplication.instance().quit())
+        self._quit_delay_ms = quit_delay_ms
+        self._done = 0  # bytes so far, written by the download's thread
+        self._lock = threading.Lock()
+        self._release: updates.Release | None = None
+        self._progress = QTimer(self, interval=PROGRESS_MS, timeout=self._tell_progress)
+        self.busy = False
+
+    def offer(self, release: updates.Release, ask: Callable[[updates.Release], str] | None = None) -> None:
+        target = updater.install_dir()
+        if self.busy:
+            self.window.status(f"KanjiLens {release.version} is downloading already", STATUS_MS)
+            return
+        if target is None or release.asset is None:
+            QDesktopServices.openUrl(QUrl(release.url))
+            return
+        choice = ask(release) if ask is not None else ask_user(self.window, release)
+        if choice == PAGE:
+            QDesktopServices.openUrl(QUrl(release.url))
+        elif choice == INSTALL and not updater.can_replace(target):
+            self.window.status(f"{target} can't be changed by KanjiLens (a protected folder): "
+                               "download the new version from its page", STATUS_MS)
+            QDesktopServices.openUrl(QUrl(release.url))
+        elif choice == INSTALL:
+            self._install(release, target)
+
+    # --- installing ---------------------------------------------------------------------------------------
+    def _install(self, release: updates.Release, target: Path) -> None:
+        self.busy, self._release, self._done = True, release, 0
+        self._progress.start()
+        self._tell_progress()
+        background = self._background or self.window.background
+        background.run(lambda: self._fetch(release.asset, target), self._on_ready, self._on_failed)
+
+    def _fetch(self, asset: updater.Asset, target: Path) -> Path:
+        """In the background: the checked download, unpacked beside the installed folder."""
+        folder = Path(tempfile.mkdtemp(prefix="kanjilens-update-"))
+        try:
+            zipped = updater.download(asset, folder, progress=self._count)
+            return updater.unpack(zipped, target)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _count(self, done: int) -> None:
+        with self._lock:
+            self._done = done
+
+    def _tell_progress(self) -> None:
+        release = self._release
+        if release is None or release.asset is None:
+            return
+        with self._lock:
+            done = self._done
+        share = round(100 * done / release.asset.size) if release.asset.size else 0
+        self.window.status(f"Downloading KanjiLens {release.version}: {share}%", STATUS_MS)
+
+    def _on_ready(self, staged: Path) -> None:
+        self._progress.stop()
+        target = updater.install_dir()
+        if target is None:
+            self._on_failed("the installed folder can't be found")
+            return
+        try:
+            updater.launch_swap(staged, target)
+        except OSError as exc:
+            self._on_failed(f"the installer could not start ({exc})")
+            return
+        self.window.status(f"Installing KanjiLens {self._release.version}: it opens again in a moment", STATUS_MS)
+        if self._quit_delay_ms:
+            QTimer.singleShot(self._quit_delay_ms, self._quit)
+        else:
+            self._quit()
+
+    def _on_failed(self, message: str) -> None:
+        self._progress.stop()
+        self.busy = False
+        log.warning("update failed: %s", message)
+        self.window.status(f"Could not update: {message}. This version stays.", STATUS_MS)

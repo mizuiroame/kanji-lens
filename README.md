@@ -17,7 +17,7 @@ Windows 10/11 is the tested platform. Linux (X11) should work but hasn't been te
 
 ## Install (Windows)
 
-**Without Python:** download `KanjiLens-<version>-windows.zip` from the [latest release](https://github.com/mizuiroame/kanji-lens/releases/latest), unzip it and open `KanjiLens.exe` (keep the `_internal` folder next to it). The first start downloads about 600 MB. It reads text on any graphics card (DirectML), or on the CPU. The file isn't signed, so Windows may show a warning.
+**Without Python:** download `KanjiLens-<version>-windows.zip` from the [latest release](https://github.com/mizuiroame/kanji-lens/releases/latest), unzip it and open `KanjiLens.exe` (keep the `_internal` folder next to it). The first start downloads about 600 MB. It reads text on any graphics card (DirectML), or on the CPU. The file isn't signed yet, so Windows may show a warning (signing is on its way: see [docs/SIGNING.md](docs/SIGNING.md)).
 
 **From the code, or CAT-Translate on an NVIDIA card** (requires Python 3.10+):
 
@@ -87,7 +87,7 @@ Press **Game panel** (**Ctrl+G**) and pick the game's window. A column of cards 
 - **Translate** (**Ctrl+Alt+T** from anywhere, even with the game in front) makes cards for everything on screen now, also lines that have been there a while. Untick **Follow the game** to get cards only this way.
 - **It follows the mouse.** Point at a word in the game and the panel shows the card of that line, with the word and its English meaning marked.
 - Click a word for its meaning (a click elsewhere closes it), right-click it for its menu. **Edit** corrects a misread line, **Reader** opens it in the main window, **✕** removes it.
-- **Layout**: *Beside the game* (on the next screen when there is no room, over the game's edge when it fills your only screen), or *Arrange the screen*: the game as big as it fits, keeping its shape, with the panel at its side; the game goes back where it was when the panel closes. A game in exclusive fullscreen can't have anything over it: set it to borderless or windowed.
+- **Layout**: *Beside the game* (on the next screen when there is no room; with only one screen, a game window that fills it is made smaller to make room, as with *Arrange the screen*; a borderless fullscreen game gets the panel over its edge), or *Arrange the screen*: the game as big as it fits, keeping its shape, with the panel at its side; the game goes back where it was when the panel closes. A game in exclusive fullscreen can't have anything over it: set it to borderless or windowed.
 - The cards are **kept between sessions**: the panel opens with the last ones, so you can go on where you left. **Clear** removes them all (the words in Study stay).
 - Clicking the cards leaves the keyboard to the game. The panel has its own **Study** tab.
 
@@ -99,7 +99,9 @@ Press **Game panel** (**Ctrl+G**) and pick the game's window. A column of cards 
 
 **Settings** (**Ctrl+,**) changes the hotkeys (they work at once, no restart), the graphics card, preloading the text reader, the screenshot folders, how the game panel sits beside the game, and Study (new words a day, known words, retention, sending new words to Anki, keeping the game's voice, and which Windows voice says the words, with **Listen** to hear it first). The first start shows a short tour of Hover, the panel and the hotkeys; it is always under **Help** (**F1**).
 
-Once a day KanjiLens asks GitHub whether there is a new version and shows a **New** button if so; nothing else is sent, and it can be turned off in Settings.
+Once a day KanjiLens asks GitHub whether there is a new version and shows a **New** button if so; nothing else is sent, and it can be turned off in Settings. In the exe, **New** offers to install it: the release's zip is downloaded from GitHub, checked against the SHA-256 GitHub publishes for it, and put in place of the installed folder once KanjiLens closes; then it opens again. If anything fails, the old version stays. Words, settings and models are kept (they live in `%APPDATA%\kanjilens`).
+
+The status bar, and the bottom of the game panel, say where text is read and translated: on which graphics card (by name) or on the CPU; the tooltip tells finding text, reading it and translating apart. On a laptop with two graphics cards, KanjiLens picks the one with its own video memory (the RTX or Radeon, not the one built into the processor).
 
 ## Other ways to read
 

@@ -76,3 +76,34 @@ def test_word_spans_skip_full_width_spaces(tokenizer, known):
     assert words[memo].word.surface == "メモ"
     space = word_at(spans, 4)  # the full-width space: no token, or a non-content one
     assert space is None or not words[space].word.is_content
+
+
+def test_honorific_and_plural_suffixes_are_explained(tokenizer):
+    for text, note in (("ゼルダ様", "-sama"), ("リンクさん", "-san"), ("リンク君", "-kun"),
+                       ("ゼルダちゃん", "-chan"), ("リンク殿", "-dono"), ("勇者殿", "-dono"), ("魔物たち", "plural")):
+        word = group(tokenizer.tokenize(text))[0]
+        assert any(note in g for g in word.grammar), (text, word.grammar)
+
+
+def test_a_noun_on_its_own_gets_no_suffix_note(tokenizer):
+    words = group(tokenizer.tokenize("机の上に本がある"))
+    assert all(not w.grammar for w in words if w.surface == "上")
+
+
+def test_a_suffix_read_another_way_is_no_honorific(tokenizer):
+    for text in ("読み方", "史上", "以上", "一等", "仕様"):
+        words = group(tokenizer.tokenize(text))
+        assert all(not w.grammar for w in words), (text, [(w.surface, w.grammar) for w in words])
+    word = group(tokenizer.tokenize("父上"))[0]
+    assert any("-ue" in g for g in word.grammar)
+
+
+def test_particles_at_the_end_of_a_sentence_go_together(tokenizer):
+    assert surfaces(group(tokenizer.tokenize("行くのか？"))) == ["行く", "のか", "？"]
+    assert surfaces(group(tokenizer.tokenize("そうだよね")))[-1] == "よね"
+    assert surfaces(group(tokenizer.tokenize("雨かな")))[-1] == "かな"
+    assert surfaces(group(tokenizer.tokenize("友達と映画を見に行きました")))[:3] == ["友達", "と", "映画"]
+
+
+def test_punctuation_is_not_explained(tokenizer):
+    assert not group(tokenizer.tokenize("。"))[0].explained

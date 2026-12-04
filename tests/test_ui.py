@@ -192,3 +192,41 @@ def test_short_pos_labels():
     assert short_pos(("noun (common) (futsuumeishi)", "noun or participle which takes the aux. verb suru")) == ["noun", "suru verb"]
     assert short_pos(("Godan verb with 'su' ending", "transitive verb")) == ["godan verb", "transitive"]
     assert short_pos(("something exotic (rare)",)) == ["something exotic"]
+
+
+def test_the_word_as_found_comes_first_and_its_dictionary_form_after(tokenizer, known, dictionary):
+    from kanjilens.ui.detail_html import hover_html
+
+    reader = Reader(tokenizer, known, dictionary)
+    word = next(aw.word for aw in reader.annotate("行きました") if aw.word.is_content)
+    detail = reader.detail(word)
+    for html in (hover_html(detail, False), word_html(detail, False, set())):
+        assert html.index("行きました") < html.index("dictionary form") < html.index("行く")
+
+
+def test_a_particle_has_a_card_but_no_study(window):
+    window.analyze("行くのか？")
+    index = next(i for i, aw in enumerate(window.current_analysis().words) if aw.word.surface == "のか")
+    assert window.word_detail(index) is not None and window._render_word(index)
+    window.study_word(index)
+    assert window.ctx.study.lemmas() == []
+
+
+def test_a_particle_clicked_is_no_word_looked_up(window, monkeypatch):
+    looked = []
+    monkeypatch.setattr(window.progress, "looked_up", lambda *args: looked.append(args))
+    window.analyze("行くのか？")
+    looked.clear()  # the first word is shown on its own
+    words = window.current_analysis().words
+    window.show_word(next(i for i, aw in enumerate(words) if aw.word.surface == "のか"))
+    assert looked == []
+    window.show_word(next(i for i, aw in enumerate(words) if aw.word.surface == "行く"))
+    assert len(looked) == 1
+
+
+def test_a_word_usually_written_in_kana_gets_no_kanji_dictionary_form(tokenizer, known, dictionary):
+    from kanjilens.ui.detail_html import hover_html
+
+    reader = Reader(tokenizer, known, dictionary)
+    word = next(aw.word for aw in reader.annotate("あそこに行く") if aw.word.surface == "あそこ")
+    assert "dictionary form" not in hover_html(reader.detail(word), False)

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What SignPath signs in the artifact the release workflow uploads (dist\KanjiLens: KanjiLens.exe and _internal).
+     Paste it as the project's artifact configuration on app.signpath.io. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="KanjiLens.exe">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

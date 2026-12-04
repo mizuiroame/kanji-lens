@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from .annotate import AnnotatedWord, KnownLookup, annotate_word
 from .dictionary.lookup import Entry
 from .names import NameStore, candidates, mark
-from .text.chars import has_kanji, to_romaji
-from .text.grammar import conj_form_note
+from .text.chars import has_kanji, is_kana, to_hiragana, to_romaji
+from .text.grammar import conj_form_note, particle_note
 from .text.grammar_notes import GrammarNote, notes_for
 from .text.tokenizer import MARKED_NAME, Token, Tokenizer
 from .text.words import Word, group
@@ -19,6 +19,10 @@ from .text.words import Word, group
 class DictionaryLike(Protocol):
     def lookup(self, text: str, reading: str | None = None, limit: int = 5) -> list[Entry]: ...
     def jlpt_level(self, lemma: str, reading: str | None = None) -> int | None: ...
+
+
+HONORIFIC_PREFIXES = {"お", "ご"}
+PARTICLE = "particle"  # in a dictionary sense's part of speech
 
 
 @dataclass(frozen=True)
@@ -90,7 +94,34 @@ class Reader:
         return tuple(self._dictionary.lookup(lemma)) if self._dictionary is not None else ()
 
     def _tokens(self, text: str) -> list[Token]:
-        return mark(text, self._tokenizer.tokenize(text), self.names.all())
+        return self._join_prefixes(mark(text, self._tokenizer.tokenize(text), self.names.all()))
+
+    def _join_prefixes(self, tokens: list[Token]) -> list[Token]:
+        """お + やおや is おやおや ('oh my'), not a polite 八百屋: a prefix and the kana word after it go together
+        when the dictionary has them so (おかし, おなか)."""
+        if self._dictionary is None:
+            return tokens
+        out: list[Token] = []
+        i = 0
+        while i < len(tokens):
+            tok, after = tokens[i], tokens[i + 1] if i + 1 < len(tokens) else None
+            if after is not None and self._one_word(tok, after):
+                joined, reading = tok.surface + after.surface, tok.reading + after.reading
+                out.append(replace(after, surface=joined, reading=reading, lemma=joined, lemma_reading=reading))
+                i += 2
+                continue
+            out.append(tok)
+            i += 1
+        return out
+
+    def _one_word(self, prefix: Token, word: Token) -> bool:
+        if prefix.pos != "接頭辞" or prefix.surface not in HONORIFIC_PREFIXES:
+            return False
+        if word.pos != "名詞" or word.name_kind or word.surface != word.lemma or not all(map(is_kana, word.surface)):
+            return False
+        reading = to_hiragana(prefix.reading + word.reading)
+        entries = self._dictionary.lookup(prefix.surface + word.surface, reading) if self._dictionary else []
+        return any(reading in map(to_hiragana, e.readings) for e in entries)
 
     def name_candidates(self, text: str, offset: int) -> list[tuple[str, str]]:
         """(name, reading) that the word at ``offset`` may be, or be a part of."""
@@ -114,11 +145,32 @@ class Reader:
                 counts[f"N{aw.jlpt}" if aw.jlpt else "?"] += 1
         return SentenceAnalysis(text=text, words=tuple(words), jlpt_counts=dict(counts), translation=translation)
 
+    @staticmethod
+    def _lookups(word: Word) -> list[tuple[str, str, bool]]:
+        """(text, reading, only that reading). A noun with a suffix (おじさま, 王様) is looked up whole first:
+        its own entry says more than おじ's."""
+        tries = [(word.lemma, word.lemma_reading, False), (word.surface, word.lemma_reading, False),
+                 (word.head.surface, word.lemma_reading, False)]
+        if len(word.tokens) > 1 and all(t.pos == "接尾辞" for t in word.tokens[1:]):
+            tries.insert(0, (word.surface, to_hiragana(word.reading), True))
+        return list(dict.fromkeys(tries))
+
+    def _particle(self, word: Word) -> WordDetail:
+        """What a particle does; dictionary senses only where they are a particle's."""
+        entries = list(self._dictionary.lookup(word.surface)) if self._dictionary is not None else []
+        entries = [e for e in entries if any(PARTICLE in pos for sense in e.senses for pos in sense.pos)]
+        note = particle_note(word.surface, word.head.pos2 if len(word.tokens) == 1 else "")
+        return WordDetail(word=word, entries=tuple(entries[:1]), jlpt=None, grammar=(note,) if note else ())
+
     def detail(self, word: Word) -> WordDetail:
+        if word.is_particle:
+            return self._particle(word)
         entries: list[Entry] = []
         if self._dictionary is not None:
-            for candidate in dict.fromkeys((word.lemma, word.surface, word.head.surface)):
-                entries = self._dictionary.lookup(candidate, word.lemma_reading)
+            for candidate, reading, exact in self._lookups(word):
+                entries = self._dictionary.lookup(candidate, reading)
+                if exact:  # the whole word only when read as it is here: lookup only ranks by reading
+                    entries = [e for e in entries if reading in map(to_hiragana, e.readings)]
                 if entries:
                     break
         grammar = list(word.grammar)

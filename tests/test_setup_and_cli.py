@@ -29,7 +29,7 @@ def fake_download(calls):
 def test_run_setup_builds_database_and_caches_downloads():
     calls = []
     stats = run_setup(download=fake_download(calls), report=lambda _: None)
-    assert stats["entries"] == 7
+    assert stats["entries"] == 10  # the sample JMdict (its German-only entry is left out)
     assert paths.dictionary_db().exists()
     assert len(calls) == 6
     run_setup(download=fake_download(calls), report=lambda _: None)

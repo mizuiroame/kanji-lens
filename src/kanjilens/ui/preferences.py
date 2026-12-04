@@ -6,12 +6,13 @@ import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, QUrl
-from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtCore import QObject
+from PySide6.QtGui import QAction
 
-from .. import config, updates
+from .. import config, updater, updates
 from ..config import Settings
 from .settings_dialog import HOTKEYS, SettingsDialog
+from .update_install import UpdateInstaller
 from .welcome import WelcomeDialog
 
 if TYPE_CHECKING:
@@ -48,6 +49,7 @@ class Preferences(QObject):
         self._release: updates.Release | None = None
         self._checking = False
         update_action.setVisible(False)
+        self.installer = UpdateInstaller(window)
         update_action.triggered.connect(self._open_release)
 
     # --- settings ------------------------------------------------------------------------------
@@ -130,10 +132,11 @@ class Preferences(QObject):
             return
         self._release = release
         self.update_action.setText(f"New: {release.version}")
-        self.update_action.setToolTip(f"KanjiLens {release.version} is out: open its page to download it")
+        how = "install it" if updater.install_dir() and release.asset else "open its page to download it"
+        self.update_action.setToolTip(f"KanjiLens {release.version} is out: {how}")
         self.update_action.setVisible(True)
         self.window.status(f"KanjiLens {release.version} is out: press \"New\" in the toolbar to get it", STATUS_MS)
 
     def _open_release(self) -> None:
         if self._release is not None:
-            QDesktopServices.openUrl(QUrl(self._release.url))
+            self.installer.offer(self._release)  # installed from here in the exe, else its page opens

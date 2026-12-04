@@ -23,12 +23,13 @@ from ..text.align import glosses_of, meaning_span_in
 from ..text.chars import is_japanese
 from ..text.grammar_notes import GrammarNote
 from . import detail_html, word_menu
+from .device_status import DeviceLabel
 from .game_card_view import CardContent, GameCardView
 from .game_panel import GamePanel
-from .progress_panel import ProgressPanel
 from .hover_popup import HoverCard
 from .hover_session import snapshot
 from .panel_dock import PanelDock, Win32Game
+from .progress_panel import ProgressPanel
 from .study_panel import StudyPanel
 from .targets import WindowTarget
 from .translations import text_translation
@@ -134,6 +135,10 @@ class PanelSession(QObject):
         self.panel = GamePanel(self.study_panel, s.panel_follow, s.translate_hotkey, s.panel_layout, s.panel_side,
                                progress=self.progress_panel)
         self.panel.tabs.currentChanged.connect(lambda _: self.refresh_progress())
+        self.devices = DeviceLabel(window.devices, self.panel)  # graphics card or CPU, as in the main window
+        self.devices.setObjectName("caption")
+        self.devices.setWordWrap(True)
+        self.panel.layout().addWidget(self.devices)
         self.dock = PanelDock(self.panel)
         self.dock.statusChanged.connect(lambda message: self.panel.set_status(message, DOCK_STATUS_MS))
         self.panel.layoutChosen.connect(self._set_layout)
@@ -190,6 +195,7 @@ class PanelSession(QObject):
         if isinstance(target, WindowTarget):
             self.dock.attach(Win32Game(target.handle), s.panel_layout, s.panel_side, s.panel_width)
         else:
+            log.info("the panel floats: Hover reads %s, not a window", type(target).__name__)
             self.dock.detach()
 
     def apply_settings(self, s: Settings, changed: Collection[str]) -> None:
@@ -592,13 +598,14 @@ class PanelSession(QObject):
 
     def _show_word(self, card_id: int, index: int, point: QPoint) -> None:
         analysis = self.analysis(card_id)
-        if analysis is None or not 0 <= index < len(analysis.words) or not analysis.words[index].word.is_content:
+        if analysis is None or not 0 <= index < len(analysis.words) or not analysis.words[index].word.explained:
             return
         ctx = self.window.ctx
         word = analysis.words[index].word
         detail = ctx.reader.detail(word)
         sentence, start = word_context(analysis, index)
-        self.wordLookedUp.emit(word.lemma, sentence, start)
+        if word.is_content:  # a particle is no word looked up
+            self.wordLookedUp.emit(word.lemma, sentence, start)
         translation = self.window.translations.translation(sentence)
         self.word_card.show_word(detail_html.hover_html(detail, ctx.known.is_word_known(word.lemma)),
                                  list(analysis.words), index, translation, "")

@@ -7,7 +7,7 @@ import threading
 from collections.abc import Callable
 from typing import NamedTuple
 
-from . import argos, cat_download
+from . import argos, cat_download, gpu
 from .cat_translate import CatTranslator, NotTranslated
 
 log = logging.getLogger(__name__)
@@ -47,6 +47,16 @@ def reset() -> None:
     global _cat, _cat_broken
     with _LOCK:
         _cat, _cat_broken = None, False
+
+
+def device() -> str | None:
+    """What translates, for people; None while CAT-Translate is installed but not loaded yet."""
+    cat = _cat
+    if _cat_broken:
+        return "CPU (Argos)"  # CAT-Translate could not run: Argos translates
+    if cat is not None and cat.device:
+        return f"{gpu.nvidia_name()} (CUDA)" if cat.device == "cuda" else "CPU"
+    return "CPU (Argos)" if cat_download.installed() is None else None
 
 
 def warm_up() -> None:

@@ -1,7 +1,9 @@
 # Build the portable Windows version (CPU): dist\KanjiLens-<version>-windows.zip
 # Usage (from the repo folder):  powershell -ExecutionPolicy Bypass -File scripts\build-exe.ps1
-#   -Venv  build environment; created if it doesn't exist. Needs Python 3.10-3.13.
-param([string]$Venv = (Join-Path $env:LOCALAPPDATA "KanjiLens-build"))
+#   -Venv     build environment; created if it doesn't exist. Needs Python 3.10-3.13.
+#   -NoZip    stop after dist\KanjiLens (the release workflow signs KanjiLens.exe there, then zips)
+#   -ZipOnly  only compress dist\KanjiLens
+param([string]$Venv = (Join-Path $env:LOCALAPPDATA "KanjiLens-build"), [switch]$NoZip, [switch]$ZipOnly)
 $ErrorActionPreference = "Stop"
 
 $Repo = Split-Path -Parent $PSScriptRoot
@@ -11,7 +13,7 @@ $Ready = Join-Path $Venv "kanjilens-build-ready"  # written once everything is i
 $Pins = Join-Path $PSScriptRoot "exe\constraints.txt"
 $MaxBytes = 2GB  # GitHub's limit for a release file
 
-if (-not (Test-Path $Ready)) {
+if (-not $ZipOnly -and -not (Test-Path $Ready)) {
     Write-Host ">> Creating the build environment in $Venv"
     python -m venv $Venv
     & $Py -m pip install "$Repo[ocr,translate]" pyinstaller -c $Pins
@@ -28,10 +30,13 @@ if (-not (Test-Path $Ready)) {
 $Match = Select-String -Path (Join-Path $Repo "pyproject.toml") -Pattern '^version = "(.+)"'
 $Version = $Match.Matches[0].Groups[1].Value
 
-Write-Host ">> Building KanjiLens $Version"
-$Work = Join-Path $env:TEMP "kanjilens-pyinstaller"
-& $Py -m PyInstaller (Join-Path $PSScriptRoot "exe\kanjilens.spec") --noconfirm --distpath $Dist --workpath $Work
-if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
+if (-not $ZipOnly) {
+    Write-Host ">> Building KanjiLens $Version"
+    $Work = Join-Path $env:TEMP "kanjilens-pyinstaller"
+    & $Py -m PyInstaller (Join-Path $PSScriptRoot "exe\kanjilens.spec") --noconfirm --distpath $Dist --workpath $Work
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
+}
+if ($NoZip) { Write-Host "Done: $(Join-Path $Dist 'KanjiLens')"; exit 0 }
 
 $Zip = Join-Path $Dist "KanjiLens-$Version-windows.zip"
 Write-Host ">> Compressing"

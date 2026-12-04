@@ -1,7 +1,8 @@
 """Where the game panel goes (logical pixels): no Qt windows here, only rectangles.
 
 ``place``: beside the game; on the next screen when there is no room; over the game's edge when it fills the
-only screen; never over a game in exclusive fullscreen (that would minimise it).
+only screen (PanelDock shares that screen out instead when the game is a window it can make smaller);
+never over a game in exclusive fullscreen (that would minimise it).
 ``arrange``: share one screen out, like an emulator window: the game as big as fits, the panel at its side."""
 
 from __future__ import annotations

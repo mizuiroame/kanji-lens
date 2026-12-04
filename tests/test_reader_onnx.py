@@ -70,9 +70,10 @@ class FakeRuntime:
         def add_session_config_entry(self, key, value):
             pass
 
-    def InferenceSession(self, path, options, providers):
+    def InferenceSession(self, path, options, providers, provider_options=None):
         given = [p for p in providers if not (self.broken_gpu and p == DML)]
         session = FakeSession(path.rsplit("\\", 1)[-1].rsplit("/", 1)[-1], given)
+        session.provider_options = provider_options
         self.sessions.append(session)
         return session
 

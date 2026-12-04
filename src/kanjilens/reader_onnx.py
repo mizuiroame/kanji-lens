@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import reader_beam
+from . import gpu, reader_beam
 
 log = logging.getLogger(__name__)
 
@@ -49,10 +49,13 @@ def make_session(ort, path: Path | str, providers: list[str]):
     """An ONNX Runtime session on these providers, set up as DirectML needs it when it is one of them."""
     options = ort.SessionOptions()
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")  # idle threads must not spin
-    if DML in providers:  # what DirectML requires
-        options.enable_mem_pattern = False
-        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    return ort.InferenceSession(str(path), options, providers=providers)
+    if DML not in providers:
+        return ort.InferenceSession(str(path), options, providers=providers)
+    options.enable_mem_pattern = False  # what DirectML requires
+    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    card = gpu.best()  # else DirectML takes the first card: on a laptop, often the one built into the processor
+    given = [{"device_id": str(card.index)} if p == DML and card is not None else {} for p in providers]
+    return ort.InferenceSession(str(path), options, providers=providers, provider_options=given)
 
 
 class OnnxReader:
@@ -72,7 +75,7 @@ class OnnxReader:
 
     @property
     def device(self) -> str:
-        return "the graphics card (DirectML)" if self.on_gpu else "CPU"
+        return f"{gpu.card_name()} (DirectML)" if self.on_gpu else "CPU"
 
     def use_cpu(self) -> None:
         """After an error of the graphics card. If even the CPU session can't be made, that error is raised."""

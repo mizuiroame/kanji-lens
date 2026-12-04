@@ -379,7 +379,7 @@ def test_known_words_do_not_capture_the_hover_of_other_words(window, monkeypatch
         ("名前", "名前", True), ("思い", "思い出す", False), ("電話", "電話", True), ("人", "人", False),
     ]:
         header = _hover_word(window, monkeypatch, surface)
-        assert f">{lemma}</span>" in header
+        assert f">{lemma}</span>" in header or f"dictionary form: {lemma}" in header  # the word, as found
         assert ("✓ KNOWN" in header) == is_known
 
 

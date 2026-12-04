@@ -16,6 +16,7 @@ from statistics import median
 import numpy as np
 from PIL import Image
 
+from .. import gpu
 from ..reader_onnx import CPU, DML, make_session
 
 log = logging.getLogger(__name__)
@@ -161,6 +162,7 @@ class TextDetector:
         self._model = None
         self._path = ""
         self.on_gpu = False
+        self._ready = False  # loaded and on its device: until then the device it says could still change
         self._lock = threading.Lock()
 
     def _ensure(self):
@@ -169,7 +171,8 @@ class TextDetector:
                 self._model, self._path = self._make_db()
                 if self._use_gpu:
                     self.on_gpu = self._to_directml()
-                log.info("text detector running on %s", "the graphics card (DirectML)" if self.on_gpu else "CPU")
+                self._ready = True
+                log.info("text detector running on %s", self.device)
             return self._model
 
     def _ort(self):
@@ -177,6 +180,15 @@ class TextDetector:
             import onnxruntime
             self._runtime = onnxruntime
         return self._runtime
+
+    @property
+    def loaded(self) -> bool:
+        return self._ready
+
+    @property
+    def device(self) -> str:
+        """What it runs on, for people."""
+        return f"{gpu.card_name()} (DirectML)" if self.on_gpu else "CPU"
 
     def _to_directml(self) -> bool:
         ort = self._ort()

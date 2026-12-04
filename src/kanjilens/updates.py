@@ -15,6 +15,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from . import __version__
+from .updater import Asset
 
 REPO = "mizuiroame/kanji-lens"
 API_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
@@ -22,11 +23,15 @@ PAGE_PREFIX = f"https://github.com/{REPO}/releases/"
 TIMEOUT_S = 8
 MAX_BYTES = 2_000_000
 _TAG = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+_SHA256 = re.compile(r"sha256:([0-9a-f]{64})")
+DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
+MAX_ASSET_BYTES = 1024**3  # the 0.10 zip is 221 MB
 
 
 class Release(NamedTuple):
     version: str  # without the v
     url: str  # its page on GitHub
+    asset: Asset | None = None  # the Windows zip, when it can be installed from here
 
 
 Opener = Callable[..., object]
@@ -43,7 +48,22 @@ def _as_release(item: object) -> tuple[tuple[int, int, int], Release] | None:
     version, url = parse_version(item.get("tag_name", "")), item.get("html_url")
     if version is None or not _is_release_page(url):
         return None
-    return version, Release(".".join(map(str, version)), url)
+    number = ".".join(map(str, version))
+    return version, Release(number, url, _asset(item.get("assets"), number))
+
+
+def _asset(assets: object, version: str) -> Asset | None:
+    """The release's Windows zip, only from this repository's downloads and with its SHA-256."""
+    name = f"KanjiLens-{version}-windows.zip"
+    for item in assets if isinstance(assets, list) else ():
+        if not isinstance(item, dict) or item.get("name") != name:
+            continue
+        url, size, digest = item.get("browser_download_url"), item.get("size"), item.get("digest")
+        match = _SHA256.fullmatch(digest) if isinstance(digest, str) else None
+        if (isinstance(url, str) and url == f"{DOWNLOAD_PREFIX}v{version}/{name}" and isinstance(size, int)
+                and 0 < size <= MAX_ASSET_BYTES and match):
+            return Asset(name, url, size, match.group(1))
+    return None
 
 
 def _is_release_page(url: object) -> bool:

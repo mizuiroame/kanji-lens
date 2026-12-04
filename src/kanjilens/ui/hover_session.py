@@ -365,7 +365,7 @@ class HoverSession(QObject):
         words = self._words(hit.paragraph)
         spans = word_spans(hit.paragraph.text, words)
         index = word_at(spans, hit.offset)
-        if index is None or not words[index].word.is_content:
+        if index is None or not words[index].word.explained:
             self._schedule_hide()
             return
         self._hide.stop()
@@ -391,7 +391,7 @@ class HoverSession(QObject):
 
     def _show(self, frame: _Frame, paragraph: Paragraph, words, spans, index: int, pos: QPoint) -> None:
         word = words[index].word
-        self._hovered_lemma = word.lemma
+        self._hovered_lemma = word.lemma if word.is_content else None  # a particle is never studied nor known
         self._hovered_at = time.monotonic()
         self._last_shown = (paragraph, spans[index][0], pos)
         detail = self.window.ctx.reader.detail(word)

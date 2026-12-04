@@ -7,7 +7,7 @@ from html import escape
 
 from ..dictionary.lookup import Entry
 from ..reader import SentenceAnalysis, WordDetail
-from ..text.chars import kanji_in
+from ..text.chars import has_kanji, kanji_in, to_hiragana
 from ..text.grammar_notes import GrammarNote
 from . import theme
 
@@ -21,23 +21,47 @@ def _badge(level: int | None) -> str:
     return f'<span style="color:{color}; font-weight:600;">● {label}</span>'
 
 
+KNOWN_MARK = f'&nbsp;&nbsp;<span style="color:{theme.PAPER_DIM};">✓ known</span>'
+
+
+def _reading(word) -> str:
+    """Of the word as found, when it has kanji to read."""
+    return to_hiragana(word.reading) if has_kanji(word.surface) else ""
+
+
+def _dictionary_form(detail: WordDetail) -> str:
+    """The form the dictionary has it in, when not the one found (聞いてみて: 聞く), with its reading."""
+    word = detail.word
+    entry = detail.entries[0] if detail.entries else None
+    # The entry's kanji form only when it is how the word is written: not 彼処 for あそこ, 有難う for ありがとう.
+    form = entry.headword if entry is not None and not entry.usually_kana and has_kanji(word.surface) else word.lemma
+    if word.is_particle or form == word.surface:
+        return ""
+    reading = word.lemma_reading if form == word.lemma and word.lemma_reading != form else ""
+    return f"{form}（{reading}）" if reading else form
+
+
+def _badges(detail: WordDetail, known_word: bool, known_mark: str) -> str:
+    if detail.word.is_particle:
+        return f'<span style="color:{theme.PAPER_DIM}; font-weight:600;">particle</span>'
+    return _badge(detail.jlpt) + (known_mark if known_word else "")
+
+
 def word_html(detail: WordDetail, known_word: bool, known_kanji: set[str]) -> str:
     word = detail.word
     parts = [
-        f'<div style="font-size:26pt; color:{theme.PAPER};">{escape(word.lemma)}</div>',
-        f'<div style="font-size:16pt; color:{theme.RUBY};">{escape(word.lemma_reading)}</div>',
-        f'<p>{_badge(detail.jlpt)}'
-        + (f'&nbsp;&nbsp;<span style="color:{theme.PAPER_DIM};">✓ known</span>' if known_word else "")
-        + "</p>",
+        f'<div style="font-size:26pt; color:{theme.PAPER};">{escape(word.surface)}</div>',
+        f'<div style="font-size:16pt; color:{theme.RUBY};">{escape(_reading(word))}</div>',
+        f'<p>{_badges(detail, known_word, KNOWN_MARK)}</p>',
     ]
-    if word.surface != word.lemma:
-        parts.append(f'<p style="color:{theme.PAPER_DIM}; font-size:14pt;">as written: {escape(word.surface)} ({escape(word.reading)})</p>')
+    if form := _dictionary_form(detail):
+        parts.append(f'<p style="color:{theme.PAPER_DIM}; font-size:14pt;">dictionary form: {escape(form)}</p>')
     if detail.grammar:
         notes = "".join(f"<li>{escape(n)}</li>" for n in detail.grammar)
         parts.append(f'<p style="color:{theme.PAPER_DIM}; margin-bottom:0;">GRAMMAR</p><ul style="margin-top:2px;">{notes}</ul>')
 
     parts.append(_name(detail))
-    if not detail.entries and not detail.name:
+    if not detail.entries and not detail.name and not detail.word.is_particle:
         parts.append(f'<p style="color:{theme.PAPER_DIM};">No dictionary entry found.</p>')
     for entry in detail.entries[:3]:
         other_forms = [f for f in (*entry.kanji, *entry.readings) if f not in (word.lemma, word.lemma_reading)]
@@ -196,23 +220,23 @@ def entry_html(lemma: str, entries: Sequence[Entry]) -> str:
 def hover_html(detail: WordDetail, known_word: bool) -> str:
     """Compact card header + definitions for the hover popup."""
     word = detail.word
-    badge = _badge(detail.jlpt)
-    known = f'&nbsp;&nbsp;<span style="color:{theme.JLPT_COLORS[5]}; font-weight:600;">✓ KNOWN</span>' if known_word else ""
+    known = f'&nbsp;&nbsp;<span style="color:{theme.JLPT_COLORS[5]}; font-weight:600;">✓ KNOWN</span>'
     parts = [
-        f'<span style="font-size:26pt;">{escape(word.lemma)}</span>&nbsp;&nbsp;'
-        f'<span style="font-size:15pt; color:{theme.RUBY};">{escape(word.lemma_reading)}</span>',
-        f'<div style="margin-top:2px;">{badge}{known}</div>',
+        f'<span style="font-size:26pt;">{escape(word.surface)}</span>&nbsp;&nbsp;'
+        f'<span style="font-size:15pt; color:{theme.RUBY};">{escape(_reading(word))}</span>',
+        f'<div style="margin-top:2px;">{_badges(detail, known_word, known)}</div>',
     ]
-    if word.surface != word.lemma or detail.grammar:
+    form = _dictionary_form(detail)
+    if form or detail.grammar:
         bits = []
-        if word.surface != word.lemma:
-            bits.append(f"as written: {escape(word.surface)}")
+        if form:
+            bits.append(f"dictionary form: {escape(form)}")
         if detail.grammar:
             bits.append(f'<span style="color:{theme.RUBY};">{escape(" · ".join(detail.grammar))}</span>')
         parts.append(f'<div style="color:{theme.PAPER_DIM}; margin-top:4px;">{"<br>".join(bits)}</div>')
     parts.append(_name(detail))
     if detail.entries:
         parts.append(_senses(detail.entries[0]))
-    elif not detail.name:
+    elif not detail.name and not word.is_particle:
         parts.append(f'<p style="color:{theme.PAPER_DIM};">No dictionary entry found.</p>')
     return "".join(parts)

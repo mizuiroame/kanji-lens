@@ -171,7 +171,7 @@ class RubyView(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(theme.SEAL_SOFT))
             painter.drawRoundedRect(laid.bounds, 6, 6)
-        elif laid.index == self._hover and aw.word.is_content:
+        elif laid.index == self._hover and aw.word.explained:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(theme.INK_RAISED))
             painter.drawRoundedRect(laid.bounds, 6, 6)

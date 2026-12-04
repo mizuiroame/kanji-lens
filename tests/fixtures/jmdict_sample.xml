@@ -62,4 +62,23 @@
 <r_ele><reb>ヽ</reb></r_ele>
 <sense><pos>&n;</pos><gloss xml:lang="ger">Wiederholungszeichen</gloss></sense>
 </entry>
+<entry>
+<ent_seq>1580640</ent_seq>
+<k_ele><keb>叔父</keb></k_ele>
+<k_ele><keb>伯父</keb></k_ele>
+<r_ele><reb>おじ</reb></r_ele>
+<sense><pos>&n;</pos><gloss>uncle</gloss></sense>
+</entry>
+<entry>
+<ent_seq>2863377</ent_seq>
+<k_ele><keb>おじ様</keb></k_ele>
+<k_ele><keb>叔父様</keb></k_ele>
+<r_ele><reb>おじさま</reb></r_ele>
+<sense><pos>&n;</pos><gloss>uncle (honorific)</gloss></sense>
+</entry>
+<entry>
+<ent_seq>1001110</ent_seq>
+<r_ele><reb>おやおや</reb></r_ele>
+<sense><pos>&n;</pos><gloss>oh my!</gloss></sense>
+</entry>
 </JMdict>
