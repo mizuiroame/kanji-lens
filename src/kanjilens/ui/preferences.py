@@ -52,7 +52,9 @@ class Preferences(QObject):
 
     # --- settings ------------------------------------------------------------------------------
     def open_settings(self) -> None:
-        dialog = SettingsDialog(self.window.ctx.settings, self.window)
+        speaker = self.window.speaker
+        dialog = SettingsDialog(self.window.ctx.settings, self.window, voices=speaker.voices.japanese_voices(),
+                                listen=speaker.listen)
         if dialog.exec() == SettingsDialog.DialogCode.Accepted:
             self.apply(dialog.settings())
 
@@ -73,6 +75,9 @@ class Preferences(QObject):
         if STUDY_FIELDS & changes.keys():
             window.study_panel.set_options(new.study_include_known, new.study_new_per_day)
         window.panel.apply_settings(new, changes.keys())
+        problem = self.serve_text() if {"websocket", "websocket_port"} & changes.keys() else ""
+        if "speech_voice" in changes:
+            window.speaker.voices.choose(new.speech_voice)
         if "game_voice" in changes:
             window.voice.apply_setting(new.game_voice)
         if HOTKEY_FIELDS & changes.keys():
@@ -81,7 +86,19 @@ class Preferences(QObject):
             self.check()
         later = [text for name, text in RESTART_FIELDS.items() if name in changes]
         message = f"Saved. Restart KanjiLens to change {', '.join(later)}." if later else "Settings saved"
-        window.status(message, STATUS_MS)
+        window.status(f"{message}. {problem}" if problem else message, STATUS_MS)
+
+    def serve_text(self) -> str:
+        """The websocket on or off, as Settings say; what went wrong (said in the status bar), or ""."""
+        s, server = self.window.ctx.settings, self.window.text_server
+        if not s.websocket:
+            server.stop()
+            return ""
+        if server.start(s.websocket_port):
+            return ""
+        problem = f"Could not send the lines read: {server.error}."
+        self.window.status(problem, STATUS_MS)
+        return problem
 
     # --- the tour ------------------------------------------------------------------------------------
     def welcome_if_new(self) -> None:

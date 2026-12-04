@@ -95,7 +95,9 @@ Press **Game panel** (**Ctrl+G**) and pick the game's window. A column of cards 
 
 ## Settings and first start
 
-**Settings** (**Ctrl+,**) changes the hotkeys (they work at once, no restart), the graphics card, preloading the text reader, the screenshot folders, how the game panel sits beside the game, and Study (new words a day, known words, retention, sending new words to Anki, keeping the game's voice). The first start shows a short tour of Hover, the panel and the hotkeys; it is always under **Help** (**F1**).
+**Other apps** can get the lines read in the game, as with Textractor or owocr: turn on **Send the lines read to other apps** in Settings, and connect a texthooker page (or Yomitan's search page through one) to `ws://localhost:6677`. Each line is sent once it is typed out, as plain text. Only this computer can connect, but that includes any web page open in your browser, so leave it off when you don't use it.
+
+**Settings** (**Ctrl+,**) changes the hotkeys (they work at once, no restart), the graphics card, preloading the text reader, the screenshot folders, how the game panel sits beside the game, and Study (new words a day, known words, retention, sending new words to Anki, keeping the game's voice, and which Windows voice says the words, with **Listen** to hear it first). The first start shows a short tour of Hover, the panel and the hotkeys; it is always under **Help** (**F1**).
 
 Once a day KanjiLens asks GitHub whether there is a new version and shows a **New** button if so; nothing else is sent, and it can be turned off in Settings.
 

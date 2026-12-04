@@ -118,6 +118,7 @@ def run(initial_command: str | None = None) -> int:
     _restore_arranged_game()
     window.hover.preload()
     window.check_for_updates()
+    window.preferences.serve_text()
     if not initial_command:
         QTimer.singleShot(0, window.welcome_if_new)  # once the window is drawn
     if initial_command:
@@ -172,6 +173,7 @@ def _restore_arranged_game() -> None:
 def _shutdown(window: MainWindow) -> None:
     """Let in-flight OCR/translation finish (bounded), then close the databases."""
     window.live.stop()
+    window.text_server.stop()
     window.hover.close()
     window.panel.stop()
     window.study_panel.stop()

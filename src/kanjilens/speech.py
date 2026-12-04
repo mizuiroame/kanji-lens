@@ -10,6 +10,7 @@ log = logging.getLogger(__name__)
 
 SPEECH_SETTINGS = "ms-settings:speech"
 JAPANESE = "ja"
+MICROSOFT = "Microsoft "  # in front of each voice's name
 
 
 def _all_voices():
@@ -19,14 +20,30 @@ def _all_voices():
 
 
 class WindowsVoices:
-    """The Japanese voice of Windows; nothing at all (never an error) where there is none or no WinRT."""
+    """The Japanese voices of Windows; nothing at all (never an error) where there is none or no WinRT.
 
-    def _voice(self):
+    ``chosen``: the id of the one to speak with; empty, or a voice no longer installed, is the first one."""
+
+    def __init__(self, chosen: str = "") -> None:
+        self.chosen = chosen
+
+    def choose(self, voice_id: str) -> None:
+        self.chosen = voice_id
+
+    def japanese_voices(self) -> list[tuple[str, str]]:
+        """(id, name) of each Japanese voice installed, e.g. Ayumi, Haruka, Ichiro."""
+        return [(v.id, v.display_name.removeprefix(MICROSOFT)) for v in self._japanese()]
+
+    def _japanese(self) -> list:
         try:
-            return next((v for v in _all_voices() if v.language.lower().startswith(JAPANESE)), None)
+            return [v for v in _all_voices() if v.language.lower().startswith(JAPANESE)]
         except Exception as error:  # noqa: BLE001 - no WinRT (not Windows 10+): no voice
             log.info("no Windows voices: %s", error)
-            return None
+            return []
+
+    def _voice(self):
+        voices = self._japanese()
+        return next((v for v in voices if v.id == self.chosen), voices[0] if voices else None)
 
     def japanese(self) -> bool:
         return self._voice() is not None

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -21,7 +23,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..config import MAX_NEW_PER_DAY, PANEL_WIDTH_RANGE, RETENTION_RANGE, Settings
+from ..config import (
+    MAX_NEW_PER_DAY,
+    PANEL_WIDTH_RANGE,
+    PORT_RANGE,
+    RETENTION_RANGE,
+    Settings,
+)
 from ..hotkey import KEY_CHOICES, hotkey_problems, join_combo, split_combo
 
 TITLE = "KanjiLens settings"
@@ -40,6 +48,8 @@ HOTKEYS = (  # Settings field, what it does; in the order they are learnt
 )
 LAYOUTS = (("beside", "Beside the game"), ("arrange", "Share the screen out (moves the game)"))
 SIDES = (("auto", "Where there is room"), ("left", "Left"), ("right", "Right"))
+FIRST_VOICE_ID, FIRST_VOICE = "", "The first Japanese voice"
+NOT_INSTALLED = "(a voice no longer installed)"
 
 
 def _note(text: str) -> QLabel:
@@ -104,8 +114,11 @@ class HotkeyEdit(QWidget):
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
+    def __init__(self, settings: Settings, parent: QWidget | None = None,
+                 voices: Sequence[tuple[str, str]] = (), listen: Callable[[str], None] | None = None) -> None:
+        """``voices``: (id, name) of the Japanese voices of Windows; ``listen(id)`` says a sample with one."""
         super().__init__(parent)
+        self._voices, self._listen = tuple(voices), listen
         self.setWindowTitle(TITLE)
         self.setMinimumWidth(MIN_WIDTH_PX)
         self._base = settings
@@ -149,8 +162,22 @@ class SettingsDialog(QDialog):
             layout.addWidget(widget)
         layout.addLayout(folder_buttons)
         layout.addWidget(_note("With no folder, Steam's screenshot folders are found on their own."))
+        layout.addLayout(self._websocket_row(s))
+        layout.addWidget(_note("For a texthooker page or Yomitan's search page: connect it to "
+                               "ws://localhost:<port>. Only this computer can connect (web pages open in your browser can too)."))
         layout.addStretch(1)
         return page
+
+    def _websocket_row(self, s: Settings) -> QHBoxLayout:
+        self.websocket = QCheckBox("Send the lines read to other apps (websocket), port", checked=s.websocket)
+        self.port_box = QSpinBox(minimum=PORT_RANGE[0], maximum=PORT_RANGE[1], value=s.websocket_port)
+        self.port_box.setEnabled(s.websocket)
+        self.websocket.toggled.connect(self.port_box.setEnabled)
+        row = QHBoxLayout()
+        row.addWidget(self.websocket)
+        row.addWidget(self.port_box)
+        row.addStretch(1)
+        return row
 
     def _add_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Screenshot folder")
@@ -196,10 +223,33 @@ class SettingsDialog(QDialog):
         form.addRow(_note("How likely you should be to remember a word when it comes back. "
                           "Higher: it comes back sooner, and there are more reviews a day."))
         form.addRow(self.anki_auto)
+        form.addRow("Voice of the words", self._voice_row(s.speech_voice))
         form.addRow(self.game_voice)
         form.addRow(_note("While hover is on, the last seconds of sound stay in memory; only the line of a word "
                           "you add is kept, with the word. Nothing else is recorded."))
         return page
+
+    def _voice_row(self, current: str) -> QWidget:
+        self.voice_box = _choices(((FIRST_VOICE_ID, FIRST_VOICE), *self._voices), current)
+        if current and current not in dict(self._voices):  # uninstalled meanwhile: kept, it may come back
+            self.voice_box.setItemText(self.voice_box.findData(current), NOT_INSTALLED)
+        self.listen_button = QPushButton("Listen", toolTip="Say a few words with this voice")
+        self.listen_button.clicked.connect(lambda: self._listen(self.voice_box.currentData()))
+        self.voice_box.currentIndexChanged.connect(self._enable_listen)
+        self._enable_listen()
+        row = QWidget(toolTip="Windows says the word with its answer in Study (S). More voices: Windows "
+                              "Settings → Time & language → Speech → Add voices (free)")
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.voice_box, 1)
+        layout.addWidget(self.listen_button)
+        return row
+
+    def _enable_listen(self) -> None:
+        """Not for a voice no longer installed: Windows would say it with another one."""
+        chosen = self.voice_box.currentData()
+        installed = chosen == FIRST_VOICE_ID or chosen in dict(self._voices)
+        self.listen_button.setEnabled(bool(self._voices) and self._listen is not None and installed)
 
     # --- result ------------------------------------------------------------------------------------
     def set_hotkey(self, name: str, combo: str) -> None:
@@ -221,6 +271,9 @@ class SettingsDialog(QDialog):
             study_retention=round(self.retention.value(), 2),
             anki_auto_send=self.anki_auto.isChecked(),
             game_voice=self.game_voice.isChecked(),
+            speech_voice=self.voice_box.currentData(),
+            websocket=self.websocket.isChecked(),
+            websocket_port=self.port_box.value(),
             **{name: edit.value() for name, edit in self.hotkey_edits.items()},
         )
 

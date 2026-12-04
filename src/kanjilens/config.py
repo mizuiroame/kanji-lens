@@ -13,6 +13,7 @@ log = logging.getLogger(__name__)
 
 RETENTION_RANGE = (0.7, 0.97)
 PANEL_WIDTH_RANGE = (280, 900)
+PORT_RANGE = (1024, 65535)
 PANEL_LAYOUTS = ("beside", "arrange")  # docked at the game's side / the screen shared out with it
 PANEL_SIDES = ("auto", "left", "right")
 MAX_NEW_PER_DAY = 100
@@ -62,6 +63,10 @@ class Settings:
     study_retention: float = 0.9  # wanted probability of remembering; higher = more reviews
     anki_auto_send: bool = True  # a word added to Study goes to Anki too, when it is open with AnkiConnect
     game_voice: bool = True  # while hover is on, the sound played is kept in memory for the voice of a word added
+    # The lines read, sent to texthooker pages and Yomitan over a websocket (only this computer can connect).
+    websocket: bool = False
+    websocket_port: int = 6677  # where texthooker-ui looks first, as for Textractor
+    speech_voice: str = ""  # the Windows voice that says the words (its id); empty: the first Japanese one
     # The game panel: a card for each line of the game.
     panel_follow: bool = True  # a card for each new line; False = only when Translate is pressed
     panel_width: int = 420  # logical pixels
@@ -114,6 +119,8 @@ def _from_dict(raw: dict) -> Settings:
         data["study_retention"] = float(_valid_number(data["study_retention"], *RETENTION_RANGE, Settings.study_retention))
     if "study_new_per_day" in data:
         data["study_new_per_day"] = int(_valid_number(data["study_new_per_day"], 0, MAX_NEW_PER_DAY, Settings.study_new_per_day))
+    if "websocket_port" in data:
+        data["websocket_port"] = int(_valid_number(data["websocket_port"], *PORT_RANGE, Settings.websocket_port))
     if "panel_width" in data:
         data["panel_width"] = int(_valid_number(data["panel_width"], *PANEL_WIDTH_RANGE, Settings.panel_width))
     if data.get("panel_layout") not in PANEL_LAYOUTS:

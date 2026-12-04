@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PIL import Image
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -61,6 +61,7 @@ from .study_panel import StudyPanel
 from .targets import RegionTarget, Target, WindowTarget
 from .text_blocks import TextBlocks
 from .text_log import TextLog
+from .text_server import TextServer
 from .text_size import SizeButtons, TitledBlock, scaled_html
 from .translations import TRANSLATING, TranslationService, text_translation
 from .window_picker import AREA_CHOICE, WindowPicker
@@ -68,7 +69,8 @@ from .workers import Background
 
 log = logging.getLogger(__name__)
 
-DEFAULT_SIZE = (1280, 900)  # wide enough for the whole toolbar
+DEFAULT_SIZE = (1280, 900)  # widened to the toolbar when the screen has room
+TOOLBAR_SLACK_PX = 24  # the window's frame and the bars' handles
 LEFT_SIZES = [300, 420, 180]  # log or screenshot, reader, source text
 SCREEN_MARGIN = 8
 MAX_SENTENCES = 20  # translated without being asked
@@ -141,6 +143,8 @@ class MainWindow(QMainWindow):
                                         timeout=self._refresh_progress)
         self.progress.changed.connect(self._progress_refresh.start)
         self.speaker = Speaker(self)
+        self.text_server = TextServer(self)
+        self.progress.lineRead.connect(self.text_server.send)
         for study_panel in (self.study_panel, self.panel.study_panel):
             study_panel.sayRequested.connect(self.speaker.say)
         self.anki = AnkiExport(self)
@@ -163,15 +167,34 @@ class MainWindow(QMainWindow):
             self.status("Dictionary not installed — run `kanjilens setup` for definitions and JLPT levels.")
 
     def place_on_screen(self) -> None:
-        """Centre on the primary screen. Left to the system, with monitors at different
-        scales the window could open with its title bar above the screen."""
+        """Centre on the primary screen, wide enough for the whole toolbar if it has room. Left to the system,
+        with monitors at different scales the window could open with its title bar above the screen."""
         area = QGuiApplication.primaryScreen().availableGeometry().adjusted(
             SCREEN_MARGIN, SCREEN_MARGIN + TITLE_BAR_PX, -SCREEN_MARGIN, -SCREEN_MARGIN)
-        size = self.size().boundedTo(area.size()).expandedTo(self.minimumSizeHint())
+        first_row = self.main_bar.sizeHint().width() + TOOLBAR_SLACK_PX  # Settings and Help in sight
+        self.setMinimumWidth(min(first_row, area.width()))
+        wanted = self.size().expandedTo(QSize(self.toolbar_width(), 0))
+        size = wanted.boundedTo(area.size()).expandedTo(self.minimumSizeHint())
         frame = QRect(QPoint(0, 0), size)
         frame.moveCenter(area.center())
         frame.moveTo(max(frame.x(), area.x()), max(frame.y(), area.y()))
         self.setGeometry(frame)
+
+    def toolbar_width(self) -> int:
+        """What both bars take side by side."""
+        return self.main_bar.sizeHint().width() + self.options_bar.sizeHint().width() + TOOLBAR_SLACK_PX
+
+    def _wrap_toolbar(self) -> None:
+        two_rows = self.width() < self.toolbar_width()
+        if two_rows != self.toolBarBreak(self.options_bar):
+            if two_rows:
+                self.insertToolBarBreak(self.options_bar)
+            else:
+                self.removeToolBarBreak(self.options_bar)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._wrap_toolbar()
 
     @property
     def background(self) -> Background:
@@ -179,7 +202,9 @@ class MainWindow(QMainWindow):
 
     # --- construction ----------------------------------------------------
     def _build_ui(self) -> None:
-        bar = QToolBar("Main", movable=False)
+        # Two bars: Settings and Help on the first, never narrower than the window; on a narrow window the
+        # options go to a second row instead of hiding behind ».
+        bar = self.main_bar = QToolBar("Main", movable=False)
         self.addToolBar(bar)
         self.hover_action = self._action(bar, "Hover", self.toggle_hover, "Ctrl+H")
         bar.widgetForAction(self.hover_action).setObjectName("primary")
@@ -189,14 +214,6 @@ class MainWindow(QMainWindow):
         self._action(bar, "Capture", self.start_capture, "Ctrl+Shift+C", "Grab the screen once and select text (hides this window first)")
         self._action(bar, "Open image", self.open_image, "Ctrl+O")
         self._action(bar, "Paste", self.paste, "Ctrl+V", "Paste an image or Japanese text")
-        bar.addSeparator()
-        self.watch_action = self._action(bar, "Watch screenshots", self.capture.set_watching, checkable=True, tip="Load new Steam screenshots automatically (F12 / Steam+R1 on Deck)")
-        self.fixed_action = self._action(bar, "Fixed region", self.capture.set_fixed, checkable=True, tip="Re-use the last box on every new screenshot — ideal for game text boxes")
-        bar.addSeparator()
-        self.ruby_action = self._action(bar, "Furigana", self._toggle_ruby, "F", checkable=True)
-        self.jlpt_action = self._action(bar, "JLPT colors", self._toggle_jlpt, "J", checkable=True)
-        bar.addSeparator()
-        self.top_action = self._action(bar, "Pin on top", self._set_on_top, checkable=True)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         bar.addWidget(spacer)
@@ -205,6 +222,15 @@ class MainWindow(QMainWindow):
         self._action(bar, "Settings", lambda: self.preferences.open_settings(), "Ctrl+,",
                      "Hotkeys, the game panel, Study, the graphics card and screenshot folders")
         self._action(bar, "Help", lambda: self.preferences.show_welcome(), "F1", "The tour of KanjiLens")
+        bar = self.options_bar = QToolBar("Options", movable=False)
+        self.addToolBar(bar)
+        self.watch_action = self._action(bar, "Watch screenshots", self.capture.set_watching, checkable=True, tip="Load new Steam screenshots automatically (F12 / Steam+R1 on Deck)")
+        self.fixed_action = self._action(bar, "Fixed region", self.capture.set_fixed, checkable=True, tip="Re-use the last box on every new screenshot — ideal for game text boxes")
+        bar.addSeparator()
+        self.ruby_action = self._action(bar, "Furigana", self._toggle_ruby, "F", checkable=True)
+        self.jlpt_action = self._action(bar, "JLPT colors", self._toggle_jlpt, "J", checkable=True)
+        bar.addSeparator()
+        self.top_action = self._action(bar, "Pin on top", self._set_on_top, checkable=True)
         self.preferences = Preferences(self, self.update_action)
 
         self.canvas = ImageCanvas()

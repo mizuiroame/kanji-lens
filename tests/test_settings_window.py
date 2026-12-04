@@ -191,3 +191,27 @@ def test_offline_nothing_is_recorded(window, monkeypatch):
     window.check_for_updates()  # may ask again
     window._bg.wait()
     QApplication.processEvents()
+
+
+def test_the_voice_of_the_words_can_be_chosen_and_listened_to(qapp):
+    heard = []
+    voices = [("jaJP_Ayumi", "Ayumi"), ("jaJP_Ichiro", "Ichiro")]
+    dialog = SettingsDialog(Settings(), voices=voices, listen=heard.append)
+    box = dialog.voice_box
+    assert [box.itemText(i) for i in range(box.count())] == ["The first Japanese voice", "Ayumi", "Ichiro"]
+    box.setCurrentIndex(box.findData("jaJP_Ichiro"))
+    dialog.listen_button.click()
+    assert heard == ["jaJP_Ichiro"] and dialog.settings().speech_voice == "jaJP_Ichiro"
+
+
+def test_without_japanese_voices_there_is_nothing_to_listen_to(qapp):
+    dialog = SettingsDialog(Settings(speech_voice="jaJP_Gone"))
+    assert not dialog.listen_button.isEnabled()
+    assert dialog.settings().speech_voice == "jaJP_Gone"  # kept as it was, the voice may come back
+
+
+def test_a_voice_no_longer_installed_cannot_be_listened_to(qapp):
+    dialog = SettingsDialog(Settings(speech_voice="jaJP_Gone"), voices=[("jaJP_Ayumi", "Ayumi")], listen=print)
+    assert not dialog.listen_button.isEnabled()  # it would say it with another voice
+    dialog.voice_box.setCurrentIndex(dialog.voice_box.findData("jaJP_Ayumi"))
+    assert dialog.listen_button.isEnabled()

@@ -37,6 +37,7 @@ def counts(aw: AnnotatedWord) -> bool:
 
 class ProgressRecorder(QObject):
     changed = Signal()
+    lineRead = Signal(str)  # a line of the game once typed out, each time it shows (for the websocket)
 
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
@@ -72,6 +73,7 @@ class ProgressRecorder(QObject):
         for text in lines:
             words = [aw for aw in ctx.reader.annotate(text) if counts(aw)]
             if words:
+                self.lineRead.emit(text)
                 understood = sum(aw.known or aw.word.lemma in learned for aw in words)
                 self._keep(ctx.progress.read, text, len(words), understood)
         self.changed.emit()
