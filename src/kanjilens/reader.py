@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Protocol
 
 from .annotate import AnnotatedWord, KnownLookup, annotate_word
 from .dictionary.lookup import Entry
 from .names import NameStore, candidates, mark
+from .text import game_readings
 from .text.chars import has_kanji, is_kana, to_hiragana, to_romaji
 from .text.grammar import conj_form_note, particle_note
 from .text.grammar_notes import GrammarNote, notes_for
@@ -58,6 +60,8 @@ class Reader:
         self._levels: dict[str, int | None] = {}
         self._jlpt_lists: dict[int, set[str]] | None = None
         self.names = names or NameStore()
+        self.game_readings: dict[str, str] = {}  # this session's, from the game's furigana: 海上 -> うなかみ
+        self.game_stems: dict[str, tuple[str, str]] = {}  # and over a verb's kanji: 失う -> (失, うしな)
 
     def close(self) -> None:
         self.names.close()
@@ -94,7 +98,28 @@ class Reader:
         return tuple(self._dictionary.lookup(lemma)) if self._dictionary is not None else ()
 
     def _tokens(self, text: str) -> list[Token]:
-        return self._join_prefixes(mark(text, self._tokenizer.tokenize(text), self.names.all()))
+        tokens = mark(text, self._tokenizer.tokenize(text), self.names.all())
+        return self._join_prefixes(game_readings.apply(text, tokens, self.game_readings, self.game_stems))
+
+    def learn_readings(self, seen: Iterable[tuple[str, ...]]) -> bool:
+        """Furigana the game wrote over words, as (kanji, reading[, the characters after them]): they are read
+        so from now on. Over a verb's kanji (失 in 失った) it is kept for that verb (失う) only. True if new."""
+        whole, stems = dict(self.game_readings), dict(self.game_stems)
+        for surface, reading, *after in seen:
+            found = game_readings.clean(surface, reading)
+            if found is None:
+                continue
+            surface, kana = found
+            word = self._tokenizer.tokenize(surface + (after[0] if after else ""))[:1]
+            tail = word[0].surface[len(surface):] if word and word[0].surface.startswith(surface) else ""
+            if tail and all(map(is_kana, tail)):
+                stems[word[0].lemma] = (surface, kana)
+            else:
+                whole[surface] = kana
+        if whole == self.game_readings and stems == self.game_stems:
+            return False
+        self.game_readings, self.game_stems = whole, stems  # new dicts: a reader on another thread sees one or the other
+        return True
 
     def _join_prefixes(self, tokens: list[Token]) -> list[Token]:
         """お + やおや is おやおや ('oh my'), not a polite 八百屋: a prefix and the kana word after it go together

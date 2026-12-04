@@ -41,6 +41,16 @@ def _dictionary_form(detail: WordDetail) -> str:
     return f"{form}（{reading}）" if reading else form
 
 
+def _game_reading(detail: WordDetail) -> str:
+    """Said when the reading is the game's furigana: and how the dictionary reads it instead, if otherwise."""
+    word = detail.word
+    if not word.from_game:
+        return ""
+    game = to_hiragana(word.lemma_reading)
+    other = next((r for e in detail.entries for r in map(to_hiragana, e.readings) if r != game), None)
+    return f"as the game reads it (dictionary: {other})" if other else "as the game reads it"
+
+
 def _badges(detail: WordDetail, known_word: bool, known_mark: str) -> str:
     if detail.word.is_particle:
         return f'<span style="color:{theme.PAPER_DIM}; font-weight:600;">particle</span>'
@@ -54,6 +64,8 @@ def word_html(detail: WordDetail, known_word: bool, known_kanji: set[str]) -> st
         f'<div style="font-size:16pt; color:{theme.RUBY};">{escape(_reading(word))}</div>',
         f'<p>{_badges(detail, known_word, KNOWN_MARK)}</p>',
     ]
+    if note := _game_reading(detail):
+        parts.insert(2, f'<div style="color:{theme.PAPER_DIM}; font-size:11pt;">{escape(note)}</div>')
     if form := _dictionary_form(detail):
         parts.append(f'<p style="color:{theme.PAPER_DIM}; font-size:14pt;">dictionary form: {escape(form)}</p>')
     if detail.grammar:
@@ -226,9 +238,9 @@ def hover_html(detail: WordDetail, known_word: bool) -> str:
         f'<span style="font-size:15pt; color:{theme.RUBY};">{escape(_reading(word))}</span>',
         f'<div style="margin-top:2px;">{_badges(detail, known_word, known)}</div>',
     ]
-    form = _dictionary_form(detail)
-    if form or detail.grammar:
-        bits = []
+    form, note = _dictionary_form(detail), _game_reading(detail)
+    if form or detail.grammar or note:
+        bits = [escape(note)] if note else []
         if form:
             bits.append(f"dictionary form: {escape(form)}")
         if detail.grammar:

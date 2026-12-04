@@ -12,7 +12,7 @@ a flickering background looked like new text. Here only *text lines* matter:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Protocol
 
 import numpy as np
@@ -21,6 +21,7 @@ from PIL import Image, ImageFilter, ImageOps
 from ..text.chars import is_japanese
 from .detect import Box, reading_order
 from .layout import Scene, TextLine
+from .ruby import kana_of, readings_over
 
 THUMB_SIZE = (96, 16)  # along x across; fixed so any two thumbnails compare
 PIXEL_DELTA = 40
@@ -28,6 +29,7 @@ SAME_LINE_CHANGE = 0.08  # thumbnails differing in fewer pixels than this = same
 SAME_BOX_IOU = 0.75
 CACHE_LIMIT = 256
 CROP_PAD_FRACTION = 0.12  # pad crops so glyph edges aren't clipped
+SAME_RUBY_CHANGE = 0.03  # furigana is a few small kana: stricter than lines before a reading is reused
 
 LineReader = Callable[[Image.Image, bool], str]
 LinesReader = Callable[[list[tuple[Image.Image, bool]]], list[str]]
@@ -159,12 +161,16 @@ class SceneTracker:
         self._last_text: tuple[str, ...] | None = None
         self._last_boxes: list[Box] | None = None
         self.ocr_calls = 0  # for diagnostics/tests
+        self._ruby: list[Box] = []  # the game's furigana in the last frame
+        self._ruby_cache: list[_Cached] = []  # kept apart: lines can't push them out, nor they the lines
+        self._last_readings: tuple[tuple[str, str, str], ...] = ()
 
     def reset(self) -> None:
         self._pending = None
         self._stable = 0
         self._last_text = None
         self._last_boxes = None
+        self._last_readings = ()
 
     def _lookup(self, box: Box, thumb: np.ndarray) -> str | None:
         for entry in reversed(self._cache):
@@ -227,9 +233,37 @@ class SceneTracker:
                 found.append(TextLine(box, text))
         return found
 
+    def _read_rubies(self, image: Image.Image, boxes: list[Box]) -> list[str]:
+        """Each furigana read as it is and twice as large, together: '' unless both agree (small kana are easy
+        to misread). Kept apart from the lines' cache, and reused only for a near-identical picture."""
+        crops = [crop_line(image, box) for box in boxes]
+        thumbs = [line_thumbnail(crop, False) for crop in crops]
+        known = [next((c.text for c in reversed(self._ruby_cache) if iou(c.box, box) >= SAME_BOX_IOU
+                       and thumb_change(c.thumb, thumb) < SAME_RUBY_CHANGE), None) for box, thumb in zip(boxes, thumbs)]
+        new = [i for i, text in enumerate(known) if text is None]
+        if not new:
+            return known
+        pairs = [(c, False) for i in new for c in (crops[i], crops[i].resize((crops[i].width * 2, crops[i].height * 2),
+                                                                              Image.Resampling.LANCZOS))]
+        texts = self._read_lines(pairs) if self._read_lines is not None else [self._read_line(c, v) for c, v in pairs]
+        self.ocr_calls += len(pairs)
+        for n, i in enumerate(new):
+            small, large = kana_of(texts[2 * n]), kana_of(texts[2 * n + 1])
+            known[i] = small if small is not None and small == large else ""
+            self._ruby_cache.append(_Cached(boxes[i], thumbs[i], known[i]))
+        del self._ruby_cache[:-CACHE_LIMIT]
+        return known
+
+    def _readings(self, image: Image.Image, scene: Scene) -> Scene:
+        if not self._ruby or not scene.lines:
+            return scene
+        read = zip(self._ruby, self._read_rubies(image, self._ruby))
+        return replace(scene, readings=readings_over(scene.lines, [(b, t) for b, t in read if t]))
+
     def update(self, image: Image.Image) -> Scene | None:
         """Returns a new Scene when the visible text changed, otherwise None."""
-        boxes = self._detector.detect(image)
+        with_ruby = getattr(self._detector, "detect_with_ruby", None)
+        boxes, self._ruby = with_ruby(image) if with_ruby is not None else (self._detector.detect(image), [])
         moved = layout_moved(self._pending, boxes)
         if moved:  # compare with where it settled, so slow scrolling doesn't pass as jitter
             self._pending = boxes
@@ -244,12 +278,13 @@ class SceneTracker:
         # Menus, HUD numbers and Latin UI text aren't what we're here for.
         lines = [line for line in lines if is_japanese(line.text)]
         lines = lines + self._orphans(image, lines)
-        scene = Scene.from_lines(reading_sorted(lines))
+        scene = self._readings(image, Scene.from_lines(reading_sorted(lines)))
         # Emit when the text OR where it sits changed: an emulator hiding its menu
         # bar, a resized window or scrolling text moves lines without changing
         # them, and stale positions make the mouse map to the wrong word.
         boxes_now = [line.box for line in scene.lines]
-        if scene.text_signature == self._last_text and not layout_moved(self._last_boxes, boxes_now):
+        if (scene.text_signature == self._last_text and not layout_moved(self._last_boxes, boxes_now)
+                and scene.readings == self._last_readings):  # furigana read a moment after its line is news too
             return None
-        self._last_text, self._last_boxes = scene.text_signature, boxes_now
+        self._last_text, self._last_boxes, self._last_readings = scene.text_signature, boxes_now, scene.readings
         return scene

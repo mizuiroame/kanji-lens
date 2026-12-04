@@ -31,6 +31,7 @@ class Token:
     conj_type: str = ""
     conj_form: str = ""
     name_kind: str = ""  # "given name", "surname"... for proper nouns
+    from_game: bool = False  # its reading is the one the game wrote over it (text/game_readings.py)
 
 
 MARKED_NAME = "name"  # the kind of those the user has marked

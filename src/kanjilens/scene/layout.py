@@ -191,6 +191,7 @@ class Hit:
 @dataclass(frozen=True)
 class Scene:
     paragraphs: tuple[Paragraph, ...] = ()
+    readings: tuple[tuple[str, str, str], ...] = ()  # (kanji, reading, what follows) from the game's furigana
 
     @staticmethod
     def from_lines(lines: list[TextLine]) -> "Scene":

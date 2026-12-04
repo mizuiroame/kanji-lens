@@ -329,6 +329,9 @@ class HoverSession(QObject):
         else:
             self._count_empty_scan()
         self._failed = None  # the word under the mouse is found again; the card is drawn again only for another
+        if scene.readings and self.window.ctx.reader.learn_readings(scene.readings):
+            self._annotated.clear()  # the game's furigana: its words are read so from now on
+            log.info("readings from the game's furigana: %s", scene.readings)
         if same_text:
             return  # only moved: keep annotations, don't announce
         self._annotated.clear()

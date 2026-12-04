@@ -37,6 +37,11 @@ class Word:
         return self.head.lemma
 
     @property
+    def from_game(self) -> bool:
+        """Read as the game's furigana says, not as the dictionary guesses."""
+        return any(t.from_game for t in self.tokens)
+
+    @property
     def lemma_reading(self) -> str:
         return self.head.lemma_reading
 

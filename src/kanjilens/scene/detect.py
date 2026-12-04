@@ -140,12 +140,17 @@ def reading_order(boxes: list[Box]) -> list[Box]:
     return horizontal + vertical
 
 
-def postprocess(raw: list[Box]) -> list[Box]:
+def split_ruby(raw: list[Box]) -> tuple[list[Box], list[Box]]:
+    """(lines in reading order, the game's furigana over them)."""
     boxes = [b for b in raw if b.width >= MIN_SIDE_PX and b.height >= MIN_SIDE_PX]
     boxes = merge_fragments(boxes)
     usual = usual_line_height(boxes)
-    boxes = [b for b in boxes if not is_ruby(b, boxes, usual)]
-    return reading_order(boxes)
+    ruby = [b for b in boxes if is_ruby(b, boxes, usual)]
+    return reading_order([b for b in boxes if b not in ruby]), ruby
+
+
+def postprocess(raw: list[Box]) -> list[Box]:
+    return split_ruby(raw)[0]
 
 
 class TextDetector:
@@ -210,6 +215,10 @@ class TextDetector:
         self.detect(Image.new("RGB", (WARM_UP_SIDE, WARM_UP_SIDE)))
 
     def detect(self, image: Image.Image) -> list[Box]:
+        return self.detect_with_ruby(image)[0]
+
+    def detect_with_ruby(self, image: Image.Image) -> tuple[list[Box], list[Box]]:
+        """The lines, and the furigana the game writes over them."""
         model = self._ensure()
         bgr = np.ascontiguousarray(np.asarray(image.convert("RGB"))[:, :, ::-1])
         with self._lock:
@@ -223,7 +232,7 @@ class TextDetector:
         for poly in polygons if polygons is not None else []:
             xs, ys = poly[:, 0], poly[:, 1]
             raw.append(Box(int(xs.min()), int(ys.min()), int(np.ceil(xs.max())), int(np.ceil(ys.max()))))
-        return postprocess(raw)
+        return split_ruby(raw)
 
 
     def _on_cpu(self, model, bgr: np.ndarray, gpu_error: Exception):

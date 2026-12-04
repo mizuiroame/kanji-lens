@@ -4,7 +4,7 @@ Read Japanese in PC games: **point the mouse at any word in the game** and get i
 
 <img src="docs/hover.png" alt="Hovering 出会った in a game's dialogue box: the word is underlined and a card shows its reading, meanings, JLPT level, the sentence with furigana and a translation" width="100%">
 
-- **Reads text where it is.** It finds every line in the game window on busy backgrounds, ignores the game's own furigana, and handles horizontal and vertical text.
+- **Reads text where it is.** It finds every line in the game window on busy backgrounds and handles horizontal and vertical text. Where the game writes its own furigana, KanjiLens reads it and uses the game's reading (海上 as うなかみ, not the dictionary's かいじょう), also the next times the word comes back without it.
 - **Furigana only where you need it.** Mark words or single kanji as known and their furigana disappears, in every conjugation.
 - **Offline dictionary** (JMdict, 200k+ entries) with grammar of the inflected form (〜ている, 〜られる, 〜てくれ…).
 - **Grammar notes** for each line, offline: particles, conjugations and set phrases (〜なければならない, 〜てから, 〜のに…), each rule tested against the dictionary the app ships.
@@ -76,7 +76,7 @@ While hover mode is on, the main window becomes a companion for a second monitor
 
 How it copes with real games:
 
-- **Busy backgrounds and the game's own furigana.** A text detector (PP-OCRv3) finds the line boxes and drops the small furigana lines above them. Long lines are cut at the gaps between characters before OCR, which manga-ocr needs to stay accurate: on a real game frame, accuracy went from 3/8 lines correct to 7/8.
+- **Busy backgrounds and the game's own furigana.** A text detector (PP-OCRv3) finds the line boxes and keeps the small furigana lines above them apart. Each furigana is read twice, as it is and twice as large, and only kept if both agree and it sits over one run of kanji; a reading that differs from the dictionary's only by its dakuten (おとす for おとず) is taken for a misread. The card says when a reading is the game's. Long lines are cut at the gaps between characters before OCR, which manga-ocr needs to stay accurate: on a real game frame, accuracy went from 3/8 lines correct to 7/8.
 - **A lone character wrapped onto its own line**, like the last う of 〜とい／う, is recovered so sentences stay whole.
 - **No random resets.** Lines are cached by position and content, so background animation doesn't trigger new reads.
 - **Covered windows.** The window's own content is captured, so it works even with other windows on top. Cards only appear when the mouse is really over the game.
