@@ -3,6 +3,7 @@ from PIL import Image, ImageDraw
 
 from kanjilens.ocr import OcrEngine
 from kanjilens.ocr_prep import normalize, split_lines
+from kanjilens.reader_beam import Reading
 
 
 GLYPH, GAP = 18, 6
@@ -70,8 +71,8 @@ class _FakeModel:
         self.sizes += [piece.size for piece in pieces]
         return list(pieces)
 
-    def decode(self, hidden):
-        return [f"行{i}" for i, _ in enumerate(hidden, 1)]
+    def decode_scored(self, hidden):
+        return [Reading(f"行{i}", 0.0) for i, _ in enumerate(hidden, 1)]
 
 
 class _FakeEngine(OcrEngine):

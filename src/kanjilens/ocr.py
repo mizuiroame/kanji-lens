@@ -12,6 +12,7 @@ from PIL import Image
 
 from . import cat_download
 from .cat_download import RemoteFile, RemoteModel
+from .reader_beam import Reading
 
 log = logging.getLogger(__name__)
 
@@ -112,33 +113,43 @@ class OcrEngine:
 
         self._ensure_model()
         pieces = split_lines(image) or [image]
-        return "".join(self._recognize(pieces))
+        return "".join(reading.text for reading in self._recognize(pieces))
 
     def read_line(self, crop: Image.Image, vertical: bool = False) -> str:
         """Read one detected line (see scene.lines for why it's chunked)."""
         return self.read_lines([(crop, vertical)])[0]
 
     def read_lines(self, crops: Sequence[tuple[Image.Image, bool]]) -> list[str]:
-        """Read several ``(crop, vertical)`` lines together: much faster than one by one."""
-        from .scene.lines import line_pieces
+        """Read several ``(crop, vertical)`` lines together: much faster than one by one.
+        Long lines the model is unsure of are read again, cut other ways (see scene.lines)."""
+        from .scene import lines
 
-        groups = [[] if _too_small(crop) else line_pieces(crop, vertical) for crop, vertical in crops]
+        read = self._read_groups([[] if _too_small(crop) else lines.line_pieces(crop, vertical)
+                                  for crop, vertical in crops])
+        again = [(i, pieces) for i, (crop, vertical) in enumerate(crops) if lines.is_unsure(read[i])
+                 for pieces in lines.other_cuttings(crop, vertical)]
+        others = list(zip([i for i, _ in again], self._read_groups([pieces for _, pieces in again]), strict=True))
+        best = [lines.surest(first, [other for j, other in others if j == i]) for i, first in enumerate(read)]
+        return ["".join(reading.text for reading in readings) for readings in best]
+
+    def _read_groups(self, groups: Sequence[Sequence[Image.Image]]) -> list[list[Reading]]:
+        """The readings of each group of pieces, all read together."""
         pieces = [piece for group in groups for piece in group]
         if not pieces:
-            return [""] * len(groups)
-        texts = iter(self._recognize(pieces))
-        return ["".join(next(texts) for _ in group) for group in groups]
+            return [[] for _ in groups]
+        readings = iter(self._recognize(pieces))
+        return [[next(readings) for _ in group] for group in groups]
 
-    def _recognize(self, pieces: Sequence[Image.Image]) -> list[str]:
+    def _recognize(self, pieces: Sequence[Image.Image]) -> list[Reading]:
         with self._infer_lock:  # one model: never two readings at once
             model = self._ensure_model()
-            texts: list[str] = []
+            readings: list[Reading] = []
             for start in range(0, len(pieces), BATCH_PIECES):
-                texts.extend(self._read_batch(model, pieces[start:start + BATCH_PIECES]))
-            return texts
+                readings.extend(self._read_batch(model, pieces[start:start + BATCH_PIECES]))
+            return readings
 
     @staticmethod
-    def _read_batch(model, batch: Sequence[Image.Image]) -> list[str]:
+    def _read_batch(model, batch: Sequence[Image.Image]) -> list[Reading]:
         try:
             hidden = model.encode(batch)
         except Exception as exc:  # the game took the card's memory, a driver error...
@@ -147,4 +158,4 @@ class OcrEngine:
             log.warning("the graphics card failed, continuing on the CPU: %s", exc)
             model.use_cpu()
             hidden = model.encode(batch)
-        return model.decode(hidden)  # always on the CPU: its errors are not the card's
+        return model.decode_scored(hidden)  # always on the CPU: its errors are not the card's

@@ -1,8 +1,9 @@
 """The beam search of the text reader: the rules manga-ocr was trained to be read with (transformers' generate)."""
 
 import numpy as np
+import pytest
 
-from kanjilens.reader_beam import END, START, banned, search
+from kanjilens.reader_beam import END, START, banned, search, search_scored
 
 VOCAB = 8
 
@@ -54,6 +55,14 @@ def test_longer_texts_are_favoured_by_the_length_penalty():
     step = model([[{5: 1.0}, {END: 0.55, 6: 0.45}, {END: 1.0}]])
     assert search(step, keep, 1, length_penalty=2.0) == [[5, 6]]
     assert search(model([[{5: 1.0}, {END: 0.55, 6: 0.45}, {END: 1.0}]]), keep, 1, length_penalty=0.0) == [[5]]
+
+
+def test_each_text_comes_with_how_sure_the_model_is():
+    sure, doubtful = [[{5: 1.0}, {END: 1.0}]], [[{5: 0.5, 6: 0.4}, {END: 1.0}]]
+    found = search_scored(model(sure + doubtful), keep, 2)
+    assert [f.ids for f in found] == search(model(sure + doubtful), keep, 2)
+    assert found[0].score == 0.0
+    assert found[1].score == pytest.approx(np.log(0.5) / 2 ** 2)  # the beam's score: log-probability / length**2
 
 
 def test_it_stops_at_the_longest_allowed():
