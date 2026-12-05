@@ -127,9 +127,10 @@ class Preferences(QObject):
         self._checking = False
         if release is _UNANSWERED:
             return  # offline: asked again the next time KanjiLens starts
-        self.window.update_settings(last_update_check=_today().date().isoformat())
         if not updates.is_newer(release):
+            self.window.update_settings(last_update_check=_today().date().isoformat())
             return
+        # A newer one isn't recorded as checked: until it is installed, every start asks again and shows "New".
         self._release = release
         self.update_action.setText(f"New: {release.version}")
         how = "install it" if updater.install_dir() and release.asset else "open its page to download it"

@@ -55,7 +55,7 @@ connects to the network only for these:
 
 - The first start downloads the dictionary, the JLPT lists and the models from their public sources
   (GitHub, the EDRDG, Argos Translate's argos-net.com).
-- Once a day it asks GitHub's public API whether there is a new version. This can be turned off in
+- Once a day (at each start while a newer version isn't installed) it asks GitHub's public API whether there is a new version. This can be turned off in
   Settings.
 - It downloads a new version from GitHub when the user chooses to install it.
 - The websocket for texthookers listens on the local computer only, and only when it is turned on.
