@@ -21,6 +21,7 @@ from PIL import Image, ImageFilter, ImageOps
 from ..text.chars import is_japanese
 from .detect import Box, reading_order
 from .layout import Scene, TextLine
+from .leading import leading_box, leading_text
 from .ruby import kana_of, readings_over
 
 THUMB_SIZE = (96, 16)  # along x across; fixed so any two thumbnails compare
@@ -30,6 +31,7 @@ SAME_BOX_IOU = 0.75
 CACHE_LIMIT = 256
 CROP_PAD_FRACTION = 0.12  # pad crops so glyph edges aren't clipped
 SAME_RUBY_CHANGE = 0.03  # furigana is a few small kana: stricter than lines before a reading is reused
+SAME_WIDENED_CHANGE = 0.02  # the character in front is a small part of the picture: stricter still
 
 LineReader = Callable[[Image.Image, bool], str]
 LinesReader = Callable[[list[tuple[Image.Image, bool]]], list[str]]
@@ -164,6 +166,7 @@ class SceneTracker:
         self._ruby: list[Box] = []  # the game's furigana in the last frame
         self._ruby_cache: list[_Cached] = []  # kept apart: lines can't push them out, nor they the lines
         self._last_readings: tuple[tuple[str, str, str], ...] = ()
+        self._widened: list[tuple[str, _Cached]] = []  # (the line's text, what was read in front of it)
 
     def reset(self) -> None:
         self._pending = None
@@ -206,6 +209,30 @@ class SceneTracker:
         for i, text in read.items():
             self._remember(boxes[i], thumbs[i], text)
         return [read.get(i, text) for i, text in enumerate(known)]
+
+    def _with_leading(self, image: Image.Image, line: TextLine, boxes: list[Box]) -> TextLine:
+        """The line with the character the detector left out in front of it, if there is one."""
+        threshold, bright = text_polarity(crop_line(image, line.box))
+        found = leading_box(image, line.box, threshold, bright)
+        if found is None:
+            return line
+        front = Box(found.box.x0, line.box.y0, line.box.x0, line.box.y1)
+        if any(box != line.box and _overlaps(front, box) for box in boxes):
+            return line
+        # Remembered by the line's text and what is in front: the rest of the picture may move.
+        thumb = line_thumbnail(image.crop((front.x0, front.y0, front.x1, front.y1)), False)
+        added = next((c.text for text, c in reversed(self._widened) if text == line.text and iou(c.box, front) >= SAME_BOX_IOU
+                      and thumb_change(c.thumb, thumb) < SAME_WIDENED_CHANGE), None)
+        if added is None:
+            crop = crop_line(image, found.box)
+            read = self._read_lines([(crop, False)])[0] if self._read_lines is not None else self._read_line(crop, False)
+            self.ocr_calls += 1
+            added = leading_text(line.text, read)
+            self._widened.append((line.text, _Cached(front, thumb, added)))
+            del self._widened[:-CACHE_LIMIT]
+        if not added:
+            return line
+        return TextLine(found.box, added + ("\u3000" if found.spaced else "") + line.text)
 
     def _orphans(self, image: Image.Image, lines: list[TextLine]) -> list[TextLine]:
         """Lines the detector misses: a lone character wrapped onto its own line.
@@ -276,7 +303,8 @@ class SceneTracker:
             return None
         lines = [TextLine(box, text) for box, text in zip(boxes, self._read_all(image, boxes))]
         # Menus, HUD numbers and Latin UI text aren't what we're here for.
-        lines = [line for line in lines if is_japanese(line.text)]
+        boxes = [line.box for line in lines]
+        lines = [self._with_leading(image, line, boxes) for line in lines if is_japanese(line.text)]
         lines = lines + self._orphans(image, lines)
         scene = self._readings(image, Scene.from_lines(reading_sorted(lines)))
         # Emit when the text OR where it sits changed: an emulator hiding its menu

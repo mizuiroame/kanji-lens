@@ -9,6 +9,8 @@ game window ─► PP-OCRv3 text detector ─► drop furigana, merge fragments,
             ─► word under the cursor ─► JMdict + JLPT (SQLite) ─► hover card + in-place underline
 ```
 
+The detector can leave out a character that stands alone before a space (今 in 「今 スミス…」). When there is ink the size of a character just left of a line, the line is read again with it. Only the characters in front are taken from that reading, and only if the rest is the same line and they are Japanese, so a frame or a cursor isn't taken for text. Lines of fewer than four characters are left alone. An icon that looks like a character can still get through.
+
 ## Your data
 
 Your data lives in `%APPDATA%\kanjilens`, or `~/.local/share/kanjilens` on Linux:
