@@ -4,7 +4,7 @@ from PIL import Image, ImageDraw
 from kanjilens.scene.detect import Box, is_ruby, merge_fragments, postprocess, reading_order
 from kanjilens.scene.layout import Scene, TextLine, paragraphs, sentence_span
 from kanjilens.reader_beam import Reading
-from kanjilens.scene.lines import chunk_spans, is_unsure, line_pieces, other_cuttings, surest
+from kanjilens.scene.lines import chunk_spans, is_invented, is_unsure, line_pieces, other_cuttings, surest
 from kanjilens.scene.tracker import SceneTracker, iou
 
 
@@ -85,18 +85,33 @@ def test_a_long_column_can_be_cut_other_ways():
     assert all(p.height > p.width for pieces in others for p in pieces[:-1])  # strips down the column
 
 
+def test_a_line_read_in_one_piece_can_also_be_cut():
+    others = other_cuttings(_inked(350), vertical=False)  # 7 times its thickness: one piece at 6 and 7
+    assert [len(pieces) for pieces in others] == [2, 2]  # at 5, and at 4 with more white
+
+
 def test_a_cutting_like_one_already_read_is_not_offered():
     others = other_cuttings(_inked(200), vertical=False)  # one piece however it is cut
     assert [[p.size for p in pieces] for pieces in others] == [[(248, 98)]]  # only the wider white is another reading
 
 
-def test_a_long_line_with_a_doubtful_piece_is_unsure():
+def test_a_line_with_a_doubtful_piece_is_unsure():
     sure, doubtful = Reading("あ", -0.001), Reading("い", -0.009)
     assert is_unsure([sure, doubtful])
     assert not is_unsure([sure, sure])
-    assert not is_unsure([doubtful])  # a line of one piece is not cut, so there is no other way to read it
+    assert is_unsure([doubtful])  # a short line too: it can be read with more white around
+    assert not is_unsure([sure])
     assert not is_unsure([])
     assert not is_unsure([Reading("ＨＰ９９９９", -0.02), Reading("ＳＣＯＲＥ", -0.009)])  # not shown: not worth the time
+
+
+def test_a_reading_the_model_is_far_from_sure_of_is_taken_for_invented():
+    """A stool and a table read as ああ and ここで、 scored -0.29 and -0.13; no real Japanese line under -0.085."""
+    assert is_invented([Reading("ああ", -0.29)])
+    assert is_invented([Reading("はぁぁ", -0.131)])
+    assert not is_invented([Reading("る", -0.084)])
+    assert not is_invented([Reading("あ", -0.15), Reading("勇者は剣を", -0.002)])  # the line as a whole counts
+    assert not is_invented([])
 
 
 def test_the_reading_the_model_is_surest_of_is_kept():

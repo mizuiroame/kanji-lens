@@ -6,9 +6,13 @@ whole line got 3/8 lines right; cutting it into ~6:1 chunks at gaps between
 characters got 7/8 (the 8th differed only by a full-width space).
 
 Where the cuts fall, and the white around a piece, can still decide a character (くらい闇 read as くらい間). So a
-long line with a piece the model is not sure of is read again in OTHER_CUTTINGS, and the reading it is surest of
-is kept. On 600 rendered lines that left 58 % fewer wrong characters (135 lines better, 27 worse), for about three
-times the reading time (up to four on a line that is read again).
+line with a piece the model is not sure of is read again in OTHER_CUTTINGS, and the reading it is surest of is
+kept. A line read in one piece may be cut in two by them. On 600 rendered long lines that left 58 % fewer wrong characters (135 lines better, 27 worse), for about
+three times the reading time (up to four on a line that is read again). On 49 readings of lines of a real game
+short enough to be read in one piece, this fixed 13 and spoiled 2 (only adding white, without cutting, did worse).
+
+Where the detector takes a sprite for text the model invents some Japanese, and is far from sure of it: such a
+reading (INVENTED) is dropped.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from ..text.chars import is_japanese
 
 CHUNK_ASPECT = 6  # chunk length ≈ this * character size
 SURE = -0.002  # the beam score under which a piece leaves its line unsure
+INVENTED = -0.1  # a line scoring under this on average is no text: sprites -0.13 to -0.32, real Japanese above -0.085
 CHUNK_SLACK = 1.3  # don't cut unless the rest is this much longer than a chunk
 MIN_CHAR_PX = 32  # upscale smaller text before recognition
 PAD_PX = 8
@@ -81,12 +86,20 @@ def other_cuttings(crop: Image.Image, vertical: bool) -> list[list[Image.Image]]
 
 
 def is_unsure(readings: Sequence[Reading]) -> bool:
-    """Whether a line read in pieces is worth reading cut another way. Not one without Japanese (a score, a
-    label in English): the model is never sure of those, and they aren't shown."""
-    return (len(readings) > 1 and min(r.score for r in readings) < SURE
-            and any(is_japanese(r.text) for r in readings))
+    """Whether a line is worth reading cut another way. Not one without Japanese (a score, a label in English):
+    the model is never sure of those, and they aren't shown."""
+    return any(r.score < SURE for r in readings) and any(is_japanese(r.text) for r in readings)
 
 
 def surest(first: Sequence[Reading], others: Sequence[Sequence[Reading]]) -> Sequence[Reading]:
     """Of the readings of one line, the one whose pieces score highest on average; ``first`` on a tie."""
-    return max([first, *others], key=lambda readings: sum(r.score for r in readings) / max(1, len(readings)))
+    return max([first, *others], key=_mean_score)
+
+
+def is_invented(readings: Sequence[Reading]) -> bool:
+    """Whether the model is so unsure of a line that there is probably no text in it."""
+    return bool(readings) and _mean_score(readings) < INVENTED
+
+
+def _mean_score(readings: Sequence[Reading]) -> float:
+    return sum(r.score for r in readings) / max(1, len(readings))

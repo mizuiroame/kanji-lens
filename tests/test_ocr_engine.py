@@ -89,6 +89,30 @@ def test_the_first_reading_stays_when_no_other_is_surer(fake):
     assert OcrEngine().read_lines([(_crop(10), False)]) == ["字10字7"]
 
 
+def test_an_unsure_short_line_is_read_again(fake, monkeypatch):
+    monkeypatch.setattr("kanjilens.scene.lines.line_pieces", lambda crop, vertical: [crop])
+    fake.scores = {10: -0.02, 11: -0.001, 12: -0.01}
+    assert OcrEngine().read_lines([(_crop(10), False)]) == ["字11"]
+
+
+def test_a_line_is_judged_by_its_surest_reading_not_its_first(fake):
+    fake.scores = {10: -0.3, 11: -0.01, 12: -0.02}
+    assert OcrEngine().read_lines([(_crop(10), False)]) == ["字11"]
+
+
+def test_what_the_model_invents_where_there_is_no_text_is_dropped(fake):
+    fake.scores = {10: -0.3, 11: -0.2, 12: -0.25}  # nothing the first line is read as is credible
+    assert OcrEngine().read_lines([(_crop(10), False), (_crop(30), False)]) == ["", "字30字7"]
+
+
+def test_reading_once_neither_reads_again_nor_drops(fake):
+    """For the game's furigana: tiny, and already read twice and compared."""
+    fake.scores = {10: -0.3, 7: -0.3}
+    engine = OcrEngine()
+    assert engine.read_lines_once([(_crop(10), False), (_crop(2), False)]) == ["字10字7", ""]
+    assert engine._model.batches == [2]
+
+
 def test_nothing_to_read_does_not_load_the_model(fake):
     assert OcrEngine().read_lines([(_crop(1), False)]) == [""]
     assert OcrEngine().read_lines([]) == []

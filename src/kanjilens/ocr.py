@@ -55,6 +55,10 @@ def install(progress: Callable[[int, int], None] = lambda done, total: None) -> 
     cat_download.install(READER, progress)
 
 
+def _joined(readings: Sequence[Reading]) -> str:
+    return "".join(reading.text for reading in readings)
+
+
 class OcrEngine:
     def __init__(self, use_gpu: bool = True) -> None:
         self._use_gpu = use_gpu
@@ -113,7 +117,7 @@ class OcrEngine:
 
         self._ensure_model()
         pieces = split_lines(image) or [image]
-        return "".join(reading.text for reading in self._recognize(pieces))
+        return _joined(self._recognize(pieces))
 
     def read_line(self, crop: Image.Image, vertical: bool = False) -> str:
         """Read one detected line (see scene.lines for why it's chunked)."""
@@ -121,16 +125,27 @@ class OcrEngine:
 
     def read_lines(self, crops: Sequence[tuple[Image.Image, bool]]) -> list[str]:
         """Read several ``(crop, vertical)`` lines together: much faster than one by one.
-        Long lines the model is unsure of are read again, cut other ways (see scene.lines)."""
+        Lines the model is unsure of are read again, cut other ways; "" for what it seems to invent where there
+        is no text (see scene.lines)."""
         from .scene import lines
 
-        read = self._read_groups([[] if _too_small(crop) else lines.line_pieces(crop, vertical)
-                                  for crop, vertical in crops])
+        read = self._first_readings(crops)
         again = [(i, pieces) for i, (crop, vertical) in enumerate(crops) if lines.is_unsure(read[i])
                  for pieces in lines.other_cuttings(crop, vertical)]
         others = list(zip([i for i, _ in again], self._read_groups([pieces for _, pieces in again]), strict=True))
         best = [lines.surest(first, [other for j, other in others if j == i]) for i, first in enumerate(read)]
-        return ["".join(reading.text for reading in readings) for readings in best]
+        return ["" if lines.is_invented(readings) else _joined(readings) for readings in best]
+
+    def read_lines_once(self, crops: Sequence[tuple[Image.Image, bool]]) -> list[str]:
+        """read_lines() without a second look and with nothing dropped: for the game's furigana, which is
+        read twice and compared instead (see scene.tracker)."""
+        return [_joined(readings) for readings in self._first_readings(crops)]
+
+    def _first_readings(self, crops: Sequence[tuple[Image.Image, bool]]) -> list[list[Reading]]:
+        from .scene import lines
+
+        return self._read_groups([[] if _too_small(crop) else lines.line_pieces(crop, vertical)
+                                  for crop, vertical in crops])
 
     def _read_groups(self, groups: Sequence[Sequence[Image.Image]]) -> list[list[Reading]]:
         """The readings of each group of pieces, all read together."""

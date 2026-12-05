@@ -542,3 +542,7 @@ def test_read_now_scans_at_once_or_right_after_the_scan_under_way(window):
     for _ in range(3):
         QApplication.processEvents()
     assert len(seen) == count + 3
+
+
+def test_the_games_furigana_is_read_once(window):
+    assert window.hover.tracker._read_ruby_lines == window.ctx.ocr.read_lines_once
