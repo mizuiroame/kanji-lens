@@ -150,10 +150,12 @@ class _Cached:
 
 
 class SceneTracker:
-    def __init__(self, detector: Detector, read_line: LineReader, stable_ticks: int = 1, read_lines: LinesReader | None = None) -> None:
+    def __init__(self, detector: Detector, read_line: LineReader, stable_ticks: int = 1, read_lines: LinesReader | None = None,
+                 read_rubies: LinesReader | None = None) -> None:
         self._detector = detector
         self._read_line = read_line
         self._read_lines = read_lines  # optional: several lines in one call
+        self._read_ruby_lines = read_rubies or read_lines  # the furigana's, if it is read another way
         self._stable_ticks = stable_ticks
         self._pending: list[Box] | None = None
         self._stable = 0
@@ -245,7 +247,8 @@ class SceneTracker:
             return known
         pairs = [(c, False) for i in new for c in (crops[i], crops[i].resize((crops[i].width * 2, crops[i].height * 2),
                                                                               Image.Resampling.LANCZOS))]
-        texts = self._read_lines(pairs) if self._read_lines is not None else [self._read_line(c, v) for c, v in pairs]
+        read = self._read_ruby_lines
+        texts = read(pairs) if read is not None else [self._read_line(c, v) for c, v in pairs]
         self.ocr_calls += len(pairs)
         for n, i in enumerate(new):
             small, large = kana_of(texts[2 * n]), kana_of(texts[2 * n + 1])

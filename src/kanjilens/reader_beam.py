@@ -7,7 +7,7 @@ stopping: reading it any other way gives different text. Several images are sear
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -17,6 +17,20 @@ NEG = -1e9
 
 Step = Callable[[np.ndarray, int, Any], tuple[np.ndarray, Any]]  # (tokens, position, cache) -> (log-probs, cache)
 Reorder = Callable[[Any, np.ndarray], Any]  # (cache, rows to keep) -> cache
+
+
+class Found(NamedTuple):
+    """The search's answer for one image."""
+
+    ids: list[int]  # without START and END
+    score: float  # log-probability / length ** penalty: nearer 0 is surer
+
+
+class Reading(NamedTuple):
+    """The text read in one image, and its Found.score."""
+
+    text: str
+    score: float
 
 
 def banned(seq: np.ndarray, n: int = NGRAM) -> list[int]:
@@ -57,15 +71,22 @@ class _Image:
         self.finished = len(self.done) >= self.beams  # early stopping
         return going
 
-    def best(self, seqs: np.ndarray, scores: np.ndarray, penalty: float) -> list[int]:
+    def best(self, seqs: np.ndarray, scores: np.ndarray, penalty: float) -> Found:
         if not self.finished:
             self.done += [(scores[b] / seqs.shape[1] ** penalty, seqs[b, 1:].tolist()) for b in range(self.beams)]
-        return [t for t in max(self.done, key=lambda d: d[0])[1] if t != PAD]
+        score, ids = max(self.done, key=lambda d: d[0])
+        return Found([t for t in ids if t != PAD], float(score))
 
 
 def search(step: Step, reorder: Reorder, images: int, beams: int = BEAMS, max_length: int = MAX_LENGTH,
            length_penalty: float = LENGTH_PENALTY, ngram: int = NGRAM) -> list[list[int]]:
     """The token ids of each image, without START and END."""
+    return [found.ids for found in search_scored(step, reorder, images, beams, max_length, length_penalty, ngram)]
+
+
+def search_scored(step: Step, reorder: Reorder, images: int, beams: int = BEAMS, max_length: int = MAX_LENGTH,
+                  length_penalty: float = LENGTH_PENALTY, ngram: int = NGRAM) -> list[Found]:
+    """search(), with the score of each image's answer."""
     seqs = np.full((images * beams, 1), START, dtype=np.int64)
     scores = np.tile(np.array([0.0] + [NEG] * (beams - 1)), images)  # at first only one beam is real
     searches = [_Image(beams) for _ in range(images)]

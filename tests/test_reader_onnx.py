@@ -90,6 +90,12 @@ def test_reads_several_pictures_at_once(folder):
     assert reader.recognize([Image.new("RGB", (30, 10))] * 3) == ["猫が！"] * 3
 
 
+def test_reads_with_how_sure_it_is(folder):
+    reader = OnnxReader(folder, runtime=FakeRuntime())
+    readings = reader.decode_scored(reader.encode([Image.new("RGB", (30, 10))] * 2))
+    assert [(r.text, r.score) for r in readings] == [("猫が！", 0.0)] * 2
+
+
 def test_the_encoder_goes_to_the_graphics_card_the_decoder_stays_on_the_cpu(folder):
     runtime = FakeRuntime()
     reader = OnnxReader(folder, runtime=runtime)

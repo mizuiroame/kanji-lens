@@ -101,7 +101,8 @@ class HoverSession(QObject):
         self.translations = window.translations
         self.translations.translated.connect(self._on_translated)
         self.translations.failed.connect(self._show_translation)
-        self.tracker = SceneTracker(self.detector, window.ctx.ocr.read_line, read_lines=window.ctx.ocr.read_lines)
+        self.tracker = SceneTracker(self.detector, window.ctx.ocr.read_line, read_lines=window.ctx.ocr.read_lines,
+                                    read_rubies=window.ctx.ocr.read_lines_once)
         self.target: Target | None = None
         self.card = HoverCard()
         self.highlight = WordHighlight()

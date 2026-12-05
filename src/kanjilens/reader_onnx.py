@@ -90,11 +90,16 @@ class OnnxReader:
         return self.encoder.run(None, {"pixel_values": pixels(images)})[0]
 
     def decode(self, hidden: np.ndarray) -> list[str]:
+        return [reading.text for reading in self.decode_scored(hidden)]
+
+    def decode_scored(self, hidden: np.ndarray) -> list[reader_beam.Reading]:
+        """The text of each encoded picture, and how sure of it the search is."""
         rows = np.repeat(hidden, reader_beam.BEAMS, axis=0)
         cross = dict(zip(("ck0", "cv0", "ck1", "cv1"), self.cross.run(None, {"encoder_hidden": rows}), strict=True))
         empty = np.zeros((len(rows), 12, 0, 64), dtype=np.float32)
-        ids = reader_beam.search(self._stepper(cross, empty), _reorder, len(hidden))
-        return [post_process("".join(self.vocab[i] for i in seq if i >= SPECIAL)) for seq in ids]
+        answers = reader_beam.search_scored(self._stepper(cross, empty), _reorder, len(hidden))
+        return [reader_beam.Reading(post_process("".join(self.vocab[i] for i in a.ids if i >= SPECIAL)), a.score)
+                for a in answers]
 
     def _stepper(self, cross: dict[str, np.ndarray], empty: np.ndarray) -> Callable:
         def step(tokens: np.ndarray, position: int, cache):

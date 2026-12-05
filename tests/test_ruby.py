@@ -93,6 +93,19 @@ def test_a_furigana_read_two_ways_is_not_trusted():
     assert scene.readings == ()
 
 
+def test_the_furigana_has_its_own_reader_when_given():
+    asked = []
+
+    def read_rubies(crops):
+        asked.append(len(crops))
+        return ["うなかみ"] * len(crops)
+
+    tracker = SceneTracker(_Detector([LINE.box], [_ruby_over(6, 7)]), lambda crop, v: LINE.text, stable_ticks=0,
+                           read_lines=lambda crops: [LINE.text] * len(crops), read_rubies=read_rubies)
+    assert tracker.update(_frame()).readings == (("海上", "うなかみ", "の崖"),)
+    assert asked == [2]  # as it is and twice as large
+
+
 def test_a_detector_without_furigana_still_works():
     tracker = SceneTracker(_Detector([LINE.box], []), lambda crop, v: LINE.text, stable_ticks=0)
     del _Detector.detect_with_ruby  # an older or fake detector
