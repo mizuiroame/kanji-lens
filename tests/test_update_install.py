@@ -4,7 +4,7 @@ import pytest
 
 from kanjilens import updater, updates
 from kanjilens.ui import update_install
-from kanjilens.ui.update_install import INSTALL, PAGE, UpdateInstaller
+from kanjilens.ui.update_install import INSTALL, LATER, PAGE, UpdateInstaller
 from kanjilens.updater import Asset, UpdateError
 
 from .test_hover import qapp, window  # noqa: F401 (fixtures)
@@ -58,11 +58,21 @@ def test_from_source_or_without_a_checked_zip_the_page_opens(installer, monkeypa
     assert installer.opened == [RELEASE.url, RELEASE.url] and asked == []
 
 
-def test_a_protected_folder_opens_the_page_and_says_why(installer, monkeypatch, window):  # noqa: F811
+@pytest.mark.parametrize("choice, opened", [(PAGE, [RELEASE.url]), (LATER, [])])
+def test_a_protected_folder_is_explained_and_install_is_not_offered(installer, monkeypatch, tmp_path, choice, opened):
     monkeypatch.setattr(updater, "can_replace", lambda target: False)
-    installer.offer(RELEASE, ask=lambda release: INSTALL)
-    assert installer.opened == [RELEASE.url] and not installer.swapped
-    assert "can't be changed" in window.statusBar().currentMessage()
+    asked, explained = [], []
+    installer.offer(RELEASE, ask=asked.append,
+                    explain=lambda release, target: explained.append((release, target)) or choice)
+    assert explained == [(RELEASE, tmp_path / "KanjiLens")] and asked == []
+    assert installer.opened == opened and not installer.swapped
+
+
+def test_the_explanation_names_the_folder_and_where_to_move_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    text = update_install.protected_text(RELEASE, tmp_path / "Program Files" / "KanjiLens")
+    assert str(tmp_path / "Program Files" / "KanjiLens") in text
+    assert str(tmp_path / "Programs" / "KanjiLens") in text and "9.0.0" in text
 
 
 def test_a_failed_download_keeps_this_version_and_says_so(installer, monkeypatch, window):  # noqa: F811

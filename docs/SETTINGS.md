@@ -14,7 +14,7 @@ The status bar, and the bottom of the game panel, say where text is read and tra
 
 ## Updates
 
-Once a day KanjiLens asks GitHub whether there is a new version and shows a **New** button if so; nothing else is sent, and it can be turned off in Settings. In the exe, **New** offers to install it: the release's zip is downloaded from GitHub, checked against the SHA-256 GitHub publishes for it, and put in place of the installed folder once KanjiLens closes; then it opens again. If anything fails, the old version stays. Words, settings and models are kept (they live in `%APPDATA%\kanjilens`).
+Once a day KanjiLens asks GitHub whether there is a new version and shows a **New** button if so (while that version isn't installed, it asks again at each start, so the button stays); nothing else is sent, and it can be turned off in Settings. In the exe, **New** offers to install it: the release's zip is downloaded from GitHub, checked against the SHA-256 GitHub publishes for it, and put in place of the installed folder once KanjiLens closes; then it opens again. If anything fails, the old version stays. In a folder Windows protects, such as `Program Files`, it can't replace itself: **New** says so, and moving the KanjiLens folder once to a folder of yours (such as `%LOCALAPPDATA%\Programs\KanjiLens`) fixes it. Words, settings and models are kept (they live in `%APPDATA%\kanjilens`).
 
 ## Sending lines to other apps
 

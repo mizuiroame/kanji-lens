@@ -5,6 +5,7 @@ The download runs in the background, its share told in the status bar; a failure
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import tempfile
 import threading
@@ -12,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, QTimer, QUrl
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -45,6 +46,25 @@ def ask_user(parent, release: updates.Release) -> str:
     return INSTALL if clicked is install else PAGE if clicked is page else LATER
 
 
+def protected_text(release: updates.Release, target: Path) -> str:
+    """Why this folder can't be updated from here, and what to do once so the next ones can."""
+    local = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return (f"KanjiLens {release.version} is out, but it can't replace its own folder:\n{target}\n\n"
+            "Windows protects it (as it does Program Files). Close KanjiLens and move that folder once to one "
+            f"of yours, for example:\n{Path(local) / 'Programs' / 'KanjiLens'}\n\n"
+            "Opened from there, \"New\" installs by itself. Your words, settings and models stay as they are.")
+
+
+def explain_protected(parent, release: updates.Release, target: Path) -> str:
+    box = QMessageBox(QMessageBox.Icon.Information, "New version", protected_text(release, target), parent=parent)
+    box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)  # the folders can be copied
+    page = box.addButton("Download page", QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(page)
+    box.exec()
+    return PAGE if box.clickedButton() is page else LATER
+
+
 class UpdateInstaller(QObject):
     def __init__(self, window: MainWindow, background=None, quit_app: Callable[[], None] | None = None,
                  quit_delay_ms: int = QUIT_DELAY_MS) -> None:
@@ -67,7 +87,8 @@ class UpdateInstaller(QObject):
         """KanjiLens is closing: the download stops at its next piece (the swap, once started, goes on)."""
         self._cancelled.set()
 
-    def offer(self, release: updates.Release, ask: Callable[[updates.Release], str] | None = None) -> None:
+    def offer(self, release: updates.Release, ask: Callable[[updates.Release], str] | None = None,
+              explain: Callable[[updates.Release, Path], str] | None = None) -> None:
         target = updater.install_dir()
         if self.busy:
             self.window.status(f"KanjiLens {release.version} is downloading already", STATUS_MS)
@@ -75,12 +96,11 @@ class UpdateInstaller(QObject):
         if target is None or release.asset is None:
             QDesktopServices.openUrl(QUrl(release.url))
             return
-        choice = ask(release) if ask is not None else ask_user(self.window, release)
+        if not updater.can_replace(target):  # "Install" isn't offered where it can't work
+            choice = explain(release, target) if explain is not None else explain_protected(self.window, release, target)
+        else:
+            choice = ask(release) if ask is not None else ask_user(self.window, release)
         if choice == PAGE:
-            QDesktopServices.openUrl(QUrl(release.url))
-        elif choice == INSTALL and not updater.can_replace(target):
-            self.window.status(f"{target} can't be changed by KanjiLens (a protected folder): "
-                               "download the new version from its page", STATUS_MS)
             QDesktopServices.openUrl(QUrl(release.url))
         elif choice == INSTALL:
             self._install(release, target)

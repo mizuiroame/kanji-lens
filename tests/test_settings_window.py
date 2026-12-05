@@ -126,12 +126,26 @@ def test_a_newer_version_shows_its_button(window):
     assert not window.update_action.isVisible()
     window.on_update_checked(RELEASE)
     assert window.update_action.isVisible() and "9.0.0" in window.update_action.text()
-    assert window.ctx.settings.last_update_check  # checked today
+    assert window.ctx.settings.last_update_check == ""  # not installed yet: asked again at the next start
+
+
+def test_a_version_left_for_later_is_offered_again_the_same_day(window, monkeypatch):
+    calls = []
+    monkeypatch.setattr(updates, "fetch_newest", lambda: calls.append(1) or RELEASE)
+    window.update_settings(check_updates=True, last_update_check="")
+    for _start in range(2):
+        window.update_action.setVisible(False)  # as a KanjiLens just opened
+        window.check_for_updates()
+        window._bg.wait()
+        QApplication.processEvents()
+        assert window.update_action.isVisible()
+    assert calls == [1, 1]
 
 
 def test_the_same_version_shows_nothing(window):
     window.on_update_checked(updates.Release(updates.__version__, RELEASE.url))
     assert not window.update_action.isVisible()
+    assert window.ctx.settings.last_update_check  # up to date: not asked again today
 
 
 def test_the_check_runs_once_a_day_and_only_when_wanted(window, monkeypatch):

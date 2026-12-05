@@ -4,7 +4,7 @@
 
 ## Windows
 
-**Without Python:** download `KanjiLens-<version>-windows.zip` from the [latest release](https://github.com/mizuiroame/kanji-lens/releases/latest), unzip it and open `KanjiLens.exe` (keep the `_internal` folder next to it). The first start downloads about 600 MB. It reads text on any graphics card (DirectML), or on the CPU. The file isn't signed yet, so Windows may show a warning; see [Code signing](../README.md#code-signing).
+**Without Python:** download `KanjiLens-<version>-windows.zip` from the [latest release](https://github.com/mizuiroame/kanji-lens/releases/latest), unzip it and open `KanjiLens.exe` (keep the `_internal` folder next to it). Put the folder somewhere of yours, not in `Program Files`, so KanjiLens can update itself. The first start downloads about 600 MB. It reads text on any graphics card (DirectML), or on the CPU. The file isn't signed yet, so Windows may show a warning; see [Code signing](../README.md#code-signing).
 
 **From the code, or CAT-Translate on an NVIDIA card** (requires Python 3.10+):
 
